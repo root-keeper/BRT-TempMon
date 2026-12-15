@@ -1,0 +1,54 @@
+# Debian packaging for BRT™ TempMon through BRT-Build v1.
+# scripts/build_deb.sh still creates the install tree, then removes its
+# staging directory after dpkg-deb. The extracted data archive is that same tree.
+
+name: tempmon
+version: "2.0.0"
+description: Lightweight Qt6 hardware & temperature tray monitor powered by Magpie
+homepage: https://github.com/root-keeper/BRT-TempMon
+maintainer: ByReT (FqU) <root-keeper@users.noreply.github.com>
+license: GPL-3.0-or-later
+
+architectures:
+  - x86-64
+
+build:
+  linux:
+    packages:
+      apt:
+        - build-essential
+        - cargo
+        - rustc
+        - git
+        - patch
+        - cmake
+        - ninja-build
+        - pkg-config
+        - protobuf-compiler
+        - libdrm-dev
+        - libudev-dev
+        - libgbm-dev
+        - rsync
+        - python3
+        - python3-pyqt6
+        - python3-protobuf
+        - libnng1
+    command: ./scripts/build_magpie.sh && ./scripts/build_deb.sh && rm -rf dist/stage && mkdir -p dist/stage && dpkg-deb -x dist/tempmon_2.0.0_$(dpkg --print-architecture).deb dist/stage
+
+package:
+  summary: Lightweight Qt6 hardware & temperature tray monitor powered by Magpie
+  section: utils
+  priority: optional
+  kind: gui
+  binary_name: tempmon
+  stage: dist/stage
+  dependencies:
+    auto: true
+    deb:
+      - "python3 (>= 3.11)"
+      - python3-pyqt6
+      - python3-protobuf
+      - libnng1
+
+verify:
+  run: false

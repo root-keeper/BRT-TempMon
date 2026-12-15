@@ -1,0 +1,31 @@
+name: BRT™ Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      linux_env:
+        description: Debian environment for the tempmon DEB
+        type: choice
+        options:
+          - debian-13
+          - debian-14
+        required: true
+        default: debian-13
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    uses: root-keeper/BRT-Build/.github/workflows/reusable-build.yml@v1
+    with:
+      config: brt-build.yml
+      deb: true
+      rpm: false
+      appimage: false
+      windows: false
+      arch: x86-64
+      linux_env: ${{ inputs.linux_env }}
+      publish: false

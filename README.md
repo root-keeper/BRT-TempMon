@@ -174,6 +174,22 @@ The Debian package and internal identifiers remain `tempmon` for compatibility w
 2.0.0 installations, settings (`~/.config/tempmon`), desktop file names and IPC
 paths. The user-visible application name is BRT™ TempMon.
 
+### GitHub Actions
+
+The **BRT™ Build** workflow calls
+[BRT-Build v1](https://github.com/root-keeper/BRT-Build/releases/tag/v1.0.0).
+A manual run asks for Debian 13 or Debian 14 and builds one x86-64 DEB in that
+environment. It runs `scripts/build_magpie.sh` and `scripts/build_deb.sh`, then
+packs the same install tree: `/usr/bin/tempmon`, the private Magpie files,
+`hw.db`, the desktop entry, the icon, and the license documents under
+`/usr/share/doc/tempmon`. Shared-library dependencies are detected from the
+Magpie executable. Python, Qt6, Protobuf, and NNG stay explicit:
+`python3 (>= 3.11)`, `python3-pyqt6`, `python3-protobuf`, and `libnng1`.
+
+AppImage, RPM, ARM64, and Windows are not selected. The workflow does not
+publish a GitHub Release. It installs the package, checks that the staged files
+are present, removes the package, and does not launch the GUI.
+
 ### Rebuilding generated files
 
 - **hw.db** is generated deterministically from the pinned `.hwdb` files by
