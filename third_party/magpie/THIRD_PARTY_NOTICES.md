@@ -1,0 +1,25 @@
+# Third-Party Notices (Magpie)
+
+BRT™ TempMon integrates and distributes components from the following
+open-source projects:
+
+## 1. Magpie (Mission Center Data Gatherer / `gng`)
+- **Upstream:** https://gitlab.com/mission-center-devs/gng
+- **Pinned Commit:** `b5339d326cd4a6787db2859a26ec5a110faa83b6` (v1.2.0)
+- **Copyright:** Copyright (c) Mission Center Developers (Jan Luca, jojo2357, Romeo Calota, and contributors)
+- **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+- **Full license text:** See `src/COPYING`
+- **Local modifications:** Optional `--minimal-warmup` CLI flag (`third_party/magpie/patches/0001-minimal-warmup-flag.patch`) to skip initial warm-up of unused subsystems (apps, services, network, batteries, processes) when invoked by BRT™ TempMon.
+
+## 2. nvtop (GPU Info Extraction Library, bundled via Magpie)
+- **Upstream:** https://github.com/Syllo/nvtop
+- **Pinned Commit:** `71094a9f7dfbfe7cbe9faebfdf055e580a034283`
+- **Copyright:** Copyright (c) Maxime Schmitt and nvtop contributors
+- **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+
+## 3. Hardware Database (`hwdb`, bundled in Magpie)
+- **Files:** `20-pci-vendor-model.hwdb`, `20-usb-vendor-model.hwdb`, `30-linuxhw-wifi.hwdb`
+- **License:** `GPL-2.0-only` / `LGPL-2.1-or-later` for the PCI/USB databases (see `third_party/magpie/src/platform-linux/hwdb/LICENSE.GPL2` and `LICENSE.LGPL2.1`); `30-linuxhw-wifi.hwdb` is generated from linux-hardware.org probe data and records `CC BY 4.0` attribution and source commits in its header.
+
+## 4. TempMon License Compatibility
+BRT™ TempMon's own code is licensed under `GPL-3.0-or-later` (Copyright (c) 2026 ByReT (FqU); see `LICENSE` and `COPYRIGHT` in repository root). Magpie, nvtop and the other third-party components remain under their original licenses and copyrights and are not relicensed. Protobuf definitions in `tempmon/proto/` are generated directly from Magpie's original `.proto` files (`third_party/magpie/src/types/src/*.proto`) preserving all copyright headers.

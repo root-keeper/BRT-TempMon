@@ -1,0 +1,23 @@
+{
+  "name": "magpie",
+  "upstream_url": "https://gitlab.com/mission-center-devs/gng.git",
+  "pinned_commit": "b5339d326cd4a6787db2859a26ec5a110faa83b6",
+  "version": "1.2.0",
+  "license": "GPL-3.0-or-later",
+  "submodules": {
+    "platform-linux/crates/app-rummage": {
+      "upstream_url": "https://gitlab.com/mission-center-devs/app-detection.git",
+      "pinned_commit": "26b93b8c6f0de6912f0a17022f7ece76bad87612"
+    }
+  },
+  "embedded_third_party": {
+    "nvtop": {
+      "source_url": "https://github.com/Syllo/nvtop/archive/71094a9f7dfbfe7cbe9faebfdf055e580a034283.tar.gz",
+      "commit": "71094a9f7dfbfe7cbe9faebfdf055e580a034283",
+      "sha256": "a6f3df5615aa69853bb13b5b9641d6620944f05827d092eb16395c04377f88de"
+    }
+  },
+  "local_patches": [
+    "patches/0001-minimal-warmup-flag.patch"
+  ]
+}

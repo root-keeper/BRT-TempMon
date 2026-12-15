@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BRT™ TempMon
+Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Exec=/usr/bin/tempmon --minimized
+Icon=tempmon
+Terminal=false
+Categories=System;Monitor;
+X-KDE-autostart-after=panel

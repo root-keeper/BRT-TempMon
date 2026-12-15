@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Build artifacts
+/bin/
+/share/
+/dist/
+/build/
+*.deb
+**/target/
+windows-portable/build/
+windows-portable/dist/
+
+# Local runtime / logs
+*.log
+*.tmp
+*.ipc
+.cache/
+
+# Editors and OS metadata
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=BRT™ TempMon
+Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Exec=/usr/bin/tempmon
+Icon=tempmon
+Terminal=false
+Categories=System;Monitor;
+StartupNotify=false

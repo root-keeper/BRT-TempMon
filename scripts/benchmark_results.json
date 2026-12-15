@@ -1,0 +1,599 @@
+{
+  "scenarios": {
+    "idle": {
+      "tempmon": {
+        "cpu": {
+          "usage_pct": 18.78,
+          "freq_mhz": 4000,
+          "temp_c": 48.0,
+          "power_w": 20.09,
+          "cores_temp_count": 6
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "vram_temp_c": 60.0,
+            "mctrl_temp_c": 58.0,
+            "pcie_temp_c": 60.0,
+            "vram_ch_max_c": 60.0,
+            "util_magpie_pct": 4.0,
+            "util_effective_pct": 4.0,
+            "render_pct": 9.09313879455689,
+            "compute_pct": 0.0,
+            "video_pct": 0.0,
+            "copy_pct": 0.0,
+            "vram_used_mib": 3054.0,
+            "vram_total_mib": 12216.0,
+            "gtt_used_mib": 91.7,
+            "gtt_total_mib": 15810.9,
+            "power_card_w": 43.48,
+            "power_chip_w": 27.12,
+            "clock_gt0_mhz": 1200,
+            "clock_gt1_mhz": 1200.0,
+            "fan_rpm": 0,
+            "pcie_cur": "Gen3x8",
+            "pcie_max": "Gen4x8"
+          }
+        },
+        "memory": {
+          "used_gib": 5.855,
+          "total_gib": 15.44,
+          "zram_orig_mib": 1387.8,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "nvme0n1": {
+            "kind": 2,
+            "temp_c": 42.85,
+            "busy_pct": 1.56,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.35,
+            "resp_ms": 0.54
+          },
+          "sdb": {
+            "kind": 1,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "sdc": {
+            "kind": 0,
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "sda": {
+            "kind": 0,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          }
+        }
+      },
+      "mc_magpie": {
+        "cpu": {
+          "usage_pct": 18.4,
+          "freq_mhz": 4002,
+          "temp_c": 48.0,
+          "power_w": 19.89
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "util_pct": 4.0,
+            "vram_used_mib": 3054.0,
+            "power_w": 43.43,
+            "clock_mhz": 1200
+          }
+        },
+        "memory": {
+          "used_gib": 5.855,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "nvme0n1": {
+            "temp_c": 42.85,
+            "busy_pct": 1.57,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.35
+          },
+          "sdb": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sdc": {
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sda": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          }
+        }
+      }
+    },
+    "cpu_load": {
+      "tempmon_peak": {
+        "cpu": {
+          "usage_pct": 100.0,
+          "freq_mhz": 4000,
+          "temp_c": 59.0,
+          "power_w": 55.88,
+          "cores_temp_count": 6
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "vram_temp_c": 60.0,
+            "mctrl_temp_c": 58.0,
+            "pcie_temp_c": 59.0,
+            "vram_ch_max_c": 60.0,
+            "util_magpie_pct": 6.0,
+            "util_effective_pct": 6.0,
+            "render_pct": 5.730434684173665,
+            "compute_pct": 0.0,
+            "video_pct": 0.0,
+            "copy_pct": 0.0,
+            "vram_used_mib": 3048.6,
+            "vram_total_mib": 12216.0,
+            "gtt_used_mib": 108.0,
+            "gtt_total_mib": 15810.9,
+            "power_card_w": 43.04,
+            "power_chip_w": 26.65,
+            "clock_gt0_mhz": 1200,
+            "clock_gt1_mhz": 1200.0,
+            "fan_rpm": 0,
+            "pcie_cur": "Gen3x8",
+            "pcie_max": "Gen4x8"
+          }
+        },
+        "memory": {
+          "used_gib": 5.974,
+          "total_gib": 15.44,
+          "zram_orig_mib": 1387.8,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "sda": {
+            "kind": 0,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "nvme0n1": {
+            "kind": 2,
+            "temp_c": 42.85,
+            "busy_pct": 1.48,
+            "rx_mb_s": 0.56,
+            "tx_mb_s": 0.09,
+            "resp_ms": 0.48
+          },
+          "sdb": {
+            "kind": 1,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "sdc": {
+            "kind": 0,
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          }
+        }
+      },
+      "mc_magpie_peak": {
+        "cpu": {
+          "usage_pct": 100.0,
+          "freq_mhz": 4000,
+          "temp_c": 59.0,
+          "power_w": 55.72
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "util_pct": 6.0,
+            "vram_used_mib": 3048.6,
+            "power_w": 43.05,
+            "clock_mhz": 1200
+          }
+        },
+        "memory": {
+          "used_gib": 5.974,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "sda": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sdc": {
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "nvme0n1": {
+            "temp_c": 42.85,
+            "busy_pct": 1.53,
+            "rx_mb_s": 0.58,
+            "tx_mb_s": 0.11
+          },
+          "sdb": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          }
+        }
+      }
+    },
+    "gpu_graphics": {
+      "tempmon_peak": {
+        "cpu": {
+          "usage_pct": 16.07,
+          "freq_mhz": 4000,
+          "temp_c": 46.0,
+          "power_w": 18.47,
+          "cores_temp_count": 6
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "vram_temp_c": 60.0,
+            "mctrl_temp_c": 58.0,
+            "pcie_temp_c": 59.0,
+            "vram_ch_max_c": 60.0,
+            "util_magpie_pct": 4.0,
+            "util_effective_pct": 4.0,
+            "render_pct": 6.61777657352184,
+            "compute_pct": 0.0,
+            "video_pct": 0.0,
+            "copy_pct": 0.0,
+            "vram_used_mib": 3076.0,
+            "vram_total_mib": 12216.0,
+            "gtt_used_mib": 92.1,
+            "gtt_total_mib": 15810.9,
+            "power_card_w": 43.18,
+            "power_chip_w": 26.98,
+            "clock_gt0_mhz": 1200,
+            "clock_gt1_mhz": 1200.0,
+            "fan_rpm": 0,
+            "pcie_cur": "Gen3x8",
+            "pcie_max": "Gen4x8"
+          }
+        },
+        "memory": {
+          "used_gib": 5.896,
+          "total_gib": 15.44,
+          "zram_orig_mib": 1387.8,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "sdb": {
+            "kind": 1,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "nvme0n1": {
+            "kind": 2,
+            "temp_c": 42.85,
+            "busy_pct": 0.62,
+            "rx_mb_s": 3.7,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.79
+          },
+          "sdc": {
+            "kind": 0,
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "sda": {
+            "kind": 0,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          }
+        }
+      },
+      "mc_magpie_last": {
+        "cpu": {
+          "usage_pct": 17.5,
+          "freq_mhz": 4000,
+          "temp_c": 50.0,
+          "power_w": 20.08
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 57.0,
+            "util_pct": 5.0,
+            "vram_used_mib": 3066.4,
+            "power_w": 43.37,
+            "clock_mhz": 1200
+          }
+        },
+        "memory": {
+          "used_gib": 5.871,
+          "zram_compr_mib": 317.7
+        },
+        "disks": {
+          "nvme0n1": {
+            "temp_c": 42.85,
+            "busy_pct": 5.88,
+            "rx_mb_s": 85.2,
+            "tx_mb_s": 0.02
+          },
+          "sdb": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sda": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sdc": {
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          }
+        }
+      }
+    },
+    "openvino_gpu": {
+      "status": "ok",
+      "log_tail": "OV_DONE iters=1810\n",
+      "tempmon_peak": {
+        "cpu": {
+          "usage_pct": 22.14,
+          "freq_mhz": 4001,
+          "temp_c": 51.0,
+          "power_w": 22.02,
+          "cores_temp_count": 6
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 60.0,
+            "vram_temp_c": 60.0,
+            "mctrl_temp_c": 61.0,
+            "pcie_temp_c": 61.0,
+            "vram_ch_max_c": 60.0,
+            "util_magpie_pct": 2.0,
+            "util_effective_pct": 2.0,
+            "render_pct": 2.7038195616558287,
+            "compute_pct": 87.45364057038586,
+            "video_pct": 0.0,
+            "copy_pct": 99.99919675205415,
+            "vram_used_mib": 3217.9,
+            "vram_total_mib": 12216.0,
+            "gtt_used_mib": 70.5,
+            "gtt_total_mib": 15810.9,
+            "power_card_w": 70.61,
+            "power_chip_w": 49.42,
+            "clock_gt0_mhz": 2850,
+            "clock_gt1_mhz": 1200.0,
+            "fan_rpm": 240,
+            "pcie_cur": "Gen3x8",
+            "pcie_max": "Gen4x8"
+          }
+        },
+        "memory": {
+          "used_gib": 6.047,
+          "total_gib": 15.44,
+          "zram_orig_mib": 1388.2,
+          "zram_compr_mib": 317.8
+        },
+        "disks": {
+          "sdb": {
+            "kind": 1,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "nvme0n1": {
+            "kind": 2,
+            "temp_c": 42.85,
+            "busy_pct": 1.95,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.41,
+            "resp_ms": 0.77
+          },
+          "sdc": {
+            "kind": 0,
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          },
+          "sda": {
+            "kind": 0,
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0,
+            "resp_ms": 0.0
+          }
+        }
+      },
+      "mc_magpie_peak": {
+        "cpu": {
+          "usage_pct": 21.93,
+          "freq_mhz": 4000,
+          "temp_c": 51.0,
+          "power_w": 21.94
+        },
+        "gpus": {
+          "0000:03:00.0": {
+            "name": "Battlemage G21 (Arc B580)",
+            "temp_c": 60.0,
+            "util_pct": 2.0,
+            "vram_used_mib": 3217.8,
+            "power_w": 70.64,
+            "clock_mhz": 2850
+          }
+        },
+        "memory": {
+          "used_gib": 6.047,
+          "zram_compr_mib": 317.8
+        },
+        "disks": {
+          "sdb": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sda": {
+            "temp_c": 32.85,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "sdc": {
+            "temp_c": null,
+            "busy_pct": 0.0,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.0
+          },
+          "nvme0n1": {
+            "temp_c": 42.85,
+            "busy_pct": 1.97,
+            "rx_mb_s": 0.0,
+            "tx_mb_s": 0.42
+          }
+        }
+      }
+    },
+    "disk_io": {
+      "tempmon_peak_nvme": {
+        "kind": 2,
+        "temp_c": 43.85,
+        "busy_pct": 78.15,
+        "rx_mb_s": 2273.46,
+        "tx_mb_s": 0.0,
+        "resp_ms": 0.96
+      },
+      "mc_magpie_peak_nvme": {
+        "temp_c": 43.85,
+        "busy_pct": 78.92,
+        "rx_mb_s": 2295.79,
+        "tx_mb_s": 0.0
+      }
+    }
+  },
+  "resources": {
+    "tempmon_open": {
+      "127167": {
+        "name": "python3",
+        "rss_avg_mib": 118.94,
+        "rss_max_mib": 119.13,
+        "cpu_avg_pct": 2.92,
+        "cpu_max_pct": 6.0
+      },
+      "127195": {
+        "name": "tempmon-magpie",
+        "rss_avg_mib": 21.14,
+        "rss_max_mib": 21.18,
+        "cpu_avg_pct": 2.0,
+        "cpu_max_pct": 3.0
+      }
+    },
+    "tempmon_tray": {
+      "127654": {
+        "name": "python3",
+        "rss_avg_mib": 112.21,
+        "rss_max_mib": 112.32,
+        "cpu_avg_pct": 0.5,
+        "cpu_max_pct": 2.0
+      },
+      "127661": {
+        "name": "tempmon-magpie",
+        "rss_avg_mib": 21.03,
+        "rss_max_mib": 21.06,
+        "cpu_avg_pct": 1.75,
+        "cpu_max_pct": 3.0
+      }
+    },
+    "mission_center": {
+      "127886": {
+        "name": "missioncenter",
+        "rss_avg_mib": 172.04,
+        "rss_max_mib": 172.21,
+        "cpu_avg_pct": 5.08,
+        "cpu_max_pct": 11.0
+      },
+      "128010": {
+        "name": "missioncenter-magpie-glibc",
+        "rss_avg_mib": 73.43,
+        "rss_max_mib": 74.53,
+        "cpu_avg_pct": 5.83,
+        "cpu_max_pct": 10.0
+      }
+    }
+  },
+  "lifecycle": {
+    "gui_crash_recovery": {
+      "old_pid": 127195,
+      "recovered": true,
+      "new_pid": 127543
+    },
+    "clean_exit_after_open": true,
+    "clean_exit_after_tray": true,
+    "simultaneous_run": {
+      "tempmon_pids": [
+        127876,
+        127900
+      ],
+      "missioncenter_pids": [
+        127886,
+        128010
+      ],
+      "both_alive": true
+    }
+  },
+  "hdd_sda_stat_unchanged": true,
+  "hdd_sda_stat_before": "122306    23218 173177944  2220448      204       48     7156      759        0   729376  2221657        0        0        0        0       16      449",
+  "hdd_sda_stat_after": "122306    23218 173177944  2220448      204       48     7156      759        0   729376  2221657        0        0        0        0       16      449"
+}

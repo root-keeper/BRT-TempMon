@@ -1,0 +1,227 @@
+# BRT™ TempMon
+
+**Version 2.0.0** · **Author:** ByReT (FqU) · **Repository:** <https://github.com/root-keeper/BRT-TempMon>
+
+BRT™ TempMon is a lightweight system and hardware monitor with a compact Qt6
+interface and system-tray integration. The primary implementation targets modern
+Linux desktops and uses a private **Magpie** backend for hardware telemetry. An
+experimental Windows implementation is preserved alongside it.
+
+The application runs unprivileged, keeps telemetry processing local, and displays
+unavailable sensors explicitly as `N/A` instead of silently substituting zero.
+
+## Features
+
+### Linux (primary)
+
+- **System tray:** HiDPI three-circle gradient indicator (`C` CPU, `G` GPU, `R` RAM),
+  compact tooltip, and over-temperature / RAM threshold notifications.
+- **CPU:** model, total and kernel load, per-thread load and frequency, package and
+  per-core temperatures, RAPL power, throttling status, voltage (when exposed by
+  hwmon), and frequency governor/driver profile.
+- **GPU:** Intel Xe extended telemetry plus AMD / NVIDIA / i915 support through
+  Magpie. Shows overall load and separate Render/3D, Compute, Video and Copy
+  activity; VRAM and GTT; GPU, VRAM, memory-controller, PCIe and VRAM-channel
+  temperatures; card and GPU-chip power; GT0/GT1 frequencies; fan speed; current
+  and maximum PCIe link; throttle reasons; and optional GPU processes.
+- **Memory:** used / available / total RAM, Swap, and ZRAM compression statistics
+  without double-counting compressed pages.
+- **Storage:** physical disks (NVMe, SSD, HDD, USB) discovered in real time with
+  model, type, capacity, read/write throughput, busy percentage, response time and
+  temperature. SMART data is queried **only on explicit user click**; sleeping HDDs
+  are never woken in the background.
+- **Interface:** compact cards, progress bars, optional history sparklines,
+  expandable *Details* sections, automatic light/dark theme detection for KDE,
+  configurable update interval and alert thresholds, XDG-compliant settings, and
+  Wayland HiDPI support.
+- **Isolation and reliability:** each instance launches its own Magpie child process
+  on a private NNG IPC socket, automatically restarts it after a crash, and can run
+  simultaneously with Mission Center without sharing its sockets or processes.
+
+### Windows (experimental)
+
+Two original Windows tray implementations are kept in the repository:
+
+- `tray_monitor.pyw` — classic implementation that reads LibreHardwareMonitor's
+  remote web-server JSON (`http://localhost:8085/data.json`).
+- `windows-portable/tray_monitor_portable.pyw` — portable implementation that loads
+  the bundled `LibreHardwareMonitorLib.dll` in-process through pythonnet.
+
+The Windows code and runtime assemblies are preserved for reference and future
+work, but are not verified as part of this reissue. See
+[WINDOWS_LHM.md](WINDOWS_LHM.md).
+
+## Architecture
+
+```text
+Qt6 GUI (window, cards, sparklines, tray)
+        │  snapshots via Qt signals
+        ▼
+TelemetryWorker (QThread)
+        ├── private tempmon-magpie child process
+        │     NNG REQ0/REP0 + Protobuf over a per-instance IPC socket
+        └── supplemental Python collectors for metrics absent from Magpie
+              CPU extra (sysfs hwmon / cpufreq / thermal_throttle)
+              GPU extra (Intel xe DRM / sysfs / proc fdinfo)
+              Disk extra (passive sysfs only)
+```
+
+Magpie is built from pinned source, patched only with the optional
+`--minimal-warmup` flag so unused subsystems (apps, services, network, batteries,
+processes) are not polled at startup. The backend and its PCI/USB name database
+(`hw.db`) do not depend on an installed Mission Center or Flatpak package. The
+Linux implementation never uses LibreHardwareMonitor.
+
+For details, see:
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — components, IPC, collector boundaries, relocatability
+- [METRICS.md](METRICS.md) — metric sources, units and fallbacks
+- [TESTS.md](TESTS.md) — benchmark and reliability results with raw data
+- [WINDOWS_LHM.md](WINDOWS_LHM.md) — experimental Windows implementation and LibreHardwareMonitor
+
+## Project layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `tempmon_linux.py`, `launch_linux.sh` | Relocatable Linux entry point |
+| `tempmon/` | Qt6 UI, telemetry engine, Magpie IPC client, collectors, generated Protobuf bindings |
+| `scripts/` | Pinned Magpie build, Protobuf regeneration, DEB packaging and benchmark utilities |
+| `third_party/magpie/` | Pinned Magpie source snapshot, local patch, version pins and notices |
+| `assets/`, `integration/` | Icon and example desktop integration files |
+| `tray_monitor.pyw`, `bat.bat` | Classic Windows tray implementation |
+| `windows-portable/` | Portable Windows implementation, build spec, setup scripts and DLLs |
+
+Build outputs (`bin/`, `share/`, `dist/`, Cargo `target/`) are not committed; generate
+them from the pinned inputs as described below.
+
+## System requirements
+
+### Linux
+
+Tested on Debian GNU/Linux 14 (Forky), KDE Plasma 6 Wayland, Intel Core i5-10400F
+and Intel Arc B580 (`xe`). Other modern Linux distributions with equivalent
+packages and kernel interfaces should work.
+
+Runtime packages on Debian 14:
+
+```bash
+sudo apt install python3 python3-pyqt6 python3-protobuf libnng1 libdrm2 libudev1 libgbm1
+```
+
+`PySide6` is supported as a fallback when `PyQt6` is unavailable. Python 3.11 or
+newer is required. Kernel sysfs (`hwmon`, `cpufreq`, `powercap`, `thermal_throttle`),
+DRM and `/proc` interfaces are used read-only. The extended Intel GPU collector is
+specific to the `xe` driver; other GPUs rely on Magpie/nvtop telemetry.
+
+Additional packages for building Magpie, regenerating Protobuf modules, or building
+the Debian package on Debian 14:
+
+```bash
+sudo apt install cargo rustc git patch cmake ninja-build pkg-config protobuf-compiler \
+    libdrm-dev libudev-dev libgbm-dev rsync
+```
+
+### Windows
+
+Experimental only. The Windows implementations require Python 3.11
+(with `pythonw`), `psutil`, Pillow and `pywin32`. The classic version additionally
+requires `requests` and a running LibreHardwareMonitor remote web server on port
+8085. The portable version requires `pythonnet` and the bundled
+`LibreHardwareMonitorLib.dll`. No Windows binaries are built or executed by the
+Linux build scripts.
+
+## Installation and running from source (Linux)
+
+```bash
+git clone https://github.com/root-keeper/BRT-TempMon.git
+cd BRT-TempMon
+
+# Build the pinned Magpie backend and its hw.db database.
+# Produces bin/tempmon-magpie and share/hw.db.
+./scripts/build_magpie.sh
+
+# Run BRT™ TempMon (optionally start minimized to the tray).
+./launch_linux.sh
+./launch_linux.sh --minimized
+```
+
+The first Magpie build needs network access to fetch pinned Cargo crates and the
+pinned nvtop source tarball (verified against its SHA-256 in
+`third_party/magpie/VERSION.json` and `nvtop.json`). After caches are populated,
+`MAGPIE_OFFLINE=1 ./scripts/build_magpie.sh` builds without network access.
+
+### User-level installation (no root)
+
+```bash
+./install_linux.sh              # application menu entry and icon
+./install_linux.sh --autostart  # also enable KDE Plasma autostart (--minimized)
+./uninstall_linux.sh            # keep settings in ~/.config/tempmon
+./uninstall_linux.sh --purge-config
+```
+
+### Build and install the Debian package
+
+`scripts/build_deb.sh` requires the generated `bin/tempmon-magpie` and
+`share/hw.db`, plus `rsync` and `dpkg-deb`:
+
+```bash
+./scripts/build_deb.sh
+sudo apt install ./dist/tempmon_2.0.0_amd64.deb
+sudo apt remove tempmon
+```
+
+The Debian package and internal identifiers remain `tempmon` for compatibility with
+2.0.0 installations, settings (`~/.config/tempmon`), desktop file names and IPC
+paths. The user-visible application name is BRT™ TempMon.
+
+### Rebuilding generated files
+
+- **hw.db** is generated deterministically from the pinned `.hwdb` files by
+  `scripts/build_magpie.sh` (via
+  `third_party/magpie/src/platform-linux/hwdb/generate_hwdb.py`).
+- **Protobuf bindings** in `tempmon/proto/` can be regenerated from Magpie's
+  original `.proto` schemas with `./scripts/gen_proto.sh` (requires `protoc`).
+- **Pinned inputs:** Magpie commit and embedded nvtop commit/hash are recorded in
+  `third_party/magpie/VERSION.json`; Rust dependencies are locked by
+  `third_party/magpie/src/Cargo.lock`, and the build uses `cargo build --locked`.
+  The only local Magpie modification is
+  `third_party/magpie/patches/0001-minimal-warmup-flag.patch`.
+
+## Running the Windows implementation (experimental)
+
+```powershell
+# Classic implementation (requires LibreHardwareMonitor web server on port 8085)
+python -m pip install psutil pillow pywin32 requests
+pythonw tray_monitor.pyw
+# or run bat.bat (requires pythonw on PATH)
+
+# Portable implementation (loads LHM in-process via pythonnet)
+cd windows-portable
+python -m pip install pythonnet psutil pillow pywin32
+pythonw tray_monitor_portable.pyw
+```
+
+To build the portable executable, install PyInstaller and run
+`pyinstaller tray_monitor_portable.spec` from `windows-portable/`; the spec bundles
+the DLLs into `windows-portable/dist/`. `windows-portable/setup.bat` (elevated) runs
+`setup.ps1` to register a logon scheduled task for that executable.
+
+## License and attribution
+
+BRT™ TempMon's own source code and documentation are licensed under the GNU
+General Public License, version 3 or (at your option) any later version
+(**SPDX: GPL-3.0-or-later**). Copyright (c) 2026 **ByReT (FqU)**. The official
+GPLv3 text is in [LICENSE](LICENSE); the version-or-later notice is in
+[COPYRIGHT](COPYRIGHT). The project is based on the TempMon project and is
+authored and maintained by **ByReT (FqU)**.
+
+Third-party components retain their original licenses and copyrights and are not
+relicensed by BRT™ TempMon. Magpie and its bundled nvtop component are licensed
+under GPL-3.0-or-later. The hardware name database is distributed under
+GPL-2.0-only / LGPL-2.1-or-later, with linux-hardware.org Wi-Fi name data under
+CC BY 4.0. LibreHardwareMonitor is licensed under MPL-2.0 and is used only by the
+experimental Windows implementation. Full notices and license texts are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
+[third_party/magpie/THIRD_PARTY_NOTICES.md](third_party/magpie/THIRD_PARTY_NOTICES.md),
+[third_party/LibreHardwareMonitor/](third_party/LibreHardwareMonitor/) and
+[third_party/windows/NOTICE.md](third_party/windows/NOTICE.md).

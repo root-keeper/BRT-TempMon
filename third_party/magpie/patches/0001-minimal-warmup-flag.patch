@@ -1,0 +1,48 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -375,6 +375,9 @@ fn main() -> magpie_platform::Result<()> {
+ 
+         #[arg(long)]
+         test: bool,
++
++        #[arg(long)]
++        minimal_warmup: bool,
+     }
+ 
+     let mut args = Args::parse();
+@@ -428,23 +431,28 @@ fn main() -> magpie_platform::Result<()> {
+         let now = std::time::Instant::now();
+         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+ 
++        let minimal_warmup = args.minimal_warmup;
+         std::thread::spawn(move || {
+             let data_cache = data_cache();
+ 
+             // Refresh the synchronous data sets before signaling completion.
+             std::thread::scope(|s| {
+                 s.spawn(|| data_cache.refresh_cpu());
+                 s.spawn(|| data_cache.refresh_memory());
+-                s.spawn(|| data_cache.refresh_processes());
+-                s.spawn(|| data_cache.refresh_batteries());
+                 s.spawn(|| data_cache.refresh_disks());
+-                s.spawn(|| data_cache.refresh_network());
+                 s.spawn(|| data_cache.refresh_fans());
++                if !minimal_warmup {
++                    s.spawn(|| data_cache.refresh_processes());
++                    s.spawn(|| data_cache.refresh_batteries());
++                    s.spawn(|| data_cache.refresh_network());
++                }
+             });
+ 
+             // These have a tendency to take a long time, just start the refresh and let it
+             // run in the background.
+-            data_cache.refresh_apps_async();
+             data_cache.refresh_gpus_async();
+-            data_cache.refresh_services_async();
++            if !minimal_warmup {
++                data_cache.refresh_apps_async();
++                data_cache.refresh_services_async();
++            }
+ 
+             let _ = done_tx.send(());
+         });
