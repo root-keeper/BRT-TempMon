@@ -48,6 +48,7 @@ package:
       - python3-pyqt6
       - python3-protobuf
       - libnng1
+      - libdrm2
 
 verify:
   run: false

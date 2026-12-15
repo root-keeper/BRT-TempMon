@@ -187,6 +187,8 @@ packs the same install tree: `/usr/bin/tempmon`, the private Magpie files,
 `/usr/share/doc/tempmon`. Shared-library dependencies are detected from the
 Magpie executable. Python, Qt6, Protobuf, and NNG stay explicit:
 `python3 (>= 3.11)`, `python3-pyqt6`, `python3-protobuf`, and `libnng1`.
+`libdrm2` stays explicit as well: Magpie reaches DRM through `libgbm1` and does
+not link `libdrm.so.2` directly.
 
 AppImage, RPM, ARM64, and Windows are not selected. The workflow does not
 publish a GitHub Release. It installs the package, checks that the staged files
