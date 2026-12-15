@@ -17,8 +17,7 @@ build:
     packages:
       apt:
         - build-essential
-        - cargo
-        - rustc
+        - curl
         - git
         - patch
         - cmake
@@ -33,7 +32,7 @@ build:
         - python3-pyqt6
         - python3-protobuf
         - libnng1
-    command: ./scripts/build_magpie.sh && ./scripts/build_deb.sh && rm -rf dist/stage && mkdir -p dist/stage && dpkg-deb -x dist/tempmon_2.0.0_$(dpkg --print-architecture).deb dist/stage
+    command: curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.0 --profile minimal && . "$HOME/.cargo/env" && ./scripts/build_magpie.sh && ./scripts/build_deb.sh && rm -rf dist/stage && mkdir -p dist/stage && dpkg-deb -x dist/tempmon_2.0.0_$(dpkg --print-architecture).deb dist/stage
 
 package:
   summary: Lightweight Qt6 hardware & temperature tray monitor powered by Magpie

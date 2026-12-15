@@ -179,7 +179,9 @@ paths. The user-visible application name is BRT™ TempMon.
 The **BRT™ Build** workflow calls
 [BRT-Build v1](https://github.com/root-keeper/BRT-Build/releases/tag/v1.0.0).
 A manual run asks for Debian 13 or Debian 14 and builds one x86-64 DEB in that
-environment. It runs `scripts/build_magpie.sh` and `scripts/build_deb.sh`, then
+environment. Debian 13's packaged rustc 1.85 cannot compile the locked Magpie
+crates, so the workflow installs Rust 1.97.0 and then runs
+`scripts/build_magpie.sh` and `scripts/build_deb.sh`. It then
 packs the same install tree: `/usr/bin/tempmon`, the private Magpie files,
 `hw.db`, the desktop entry, the icon, and the license documents under
 `/usr/share/doc/tempmon`. Shared-library dependencies are detected from the
