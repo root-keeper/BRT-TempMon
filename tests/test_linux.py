@@ -134,7 +134,17 @@ class LinuxTests(unittest.TestCase):
                                 threshold=1, pretty=3, pretty_unit=3)
         worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
         worker.fetch_disk_smart("sda")
-        self.assertIn("Pending", format_smart_dialog_text(results[-1][1]))
+        text = format_smart_dialog_text(results[-1][1])
+        self.assertIn("Pending", text)
+        self.assertIn("Секторов: 3", text)
+        self.assertIn("самотест", text)
+        data.ata.attributes[0].pretty_unit = 0
+        data.ata.attributes[0].pretty = 1234567
+        worker._client.get_disk_smart.return_value = data
+        worker.fetch_disk_smart("sda")
+        text = format_smart_dialog_text(results[-1][1])
+        self.assertNotIn("1234567", text)
+        self.assertIn("н/д", text)
 
     def switch(self, window, lang, theme, accept=True):
         def choose():
@@ -168,7 +178,7 @@ class LinuxTests(unittest.TestCase):
         client.get_fans.return_value = []
         kinds = ["NVMe", "SSD", "HDD", "ThumbDrive", "eMMC", "SD"]
         client.get_disks.return_value = [
-            wire(disks_pb2.Disk, id=k, kind=getattr(disks_pb2.DiskKind, k)) for k in kinds]
+            wire(disks_pb2.Disk, id=k, smart_interface=0, kind=getattr(disks_pb2.DiskKind, k)) for k in kinds]
         drivers = {"a": "i915", "b": "xe", "c": "amdgpu", "d": "nvidia", "e": "amdgpu"}
         client.get_gpus.return_value = {
             k: wire(gpus_pb2.Gpu, id=k, vendor_id=v, device_name="Model "+k)
@@ -188,6 +198,9 @@ class LinuxTests(unittest.TestCase):
             self.assertIn("Диск", win.tray.toolTip())
             self.assertIn("Отключён", win.mem_card.lbl_extra.text())
             self.assertEqual(len(win.disks_card._rows), 6)
+            win.disks_card.btn_toggle.click()
+            win._on_snapshot(frames[-1])
+            self.assertFalse(win.disks_card._rows["SSD"]["btn_smart"].isHidden())
             win.close()
             self.assertFalse(win.isVisible())
             self.switch(win, "en", "light")
@@ -196,6 +209,10 @@ class LinuxTests(unittest.TestCase):
             self.assertIn("Drive", win.tray.toolTip())
             win.act_open.trigger()
             self.assertTrue(win.isVisible())
+            self.assertTrue(win.disks_card._rows["SSD"]["btn_smart"].isVisible())
+            win.disks_card.btn_toggle.click()
+            win._on_snapshot(frames[-1])
+            self.assertFalse(win.disks_card._rows["SSD"]["btn_smart"].isVisible())
             self.assertIn("Engines", win._gpu_cards["a"].lbl_engines.text())
             self.assertIn("Disabled", win.mem_card.lbl_extra.text())
             self.assertEqual(notify.call_count, 2)

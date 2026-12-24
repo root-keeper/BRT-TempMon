@@ -222,7 +222,7 @@ class TelemetryWorker(QtCore.QObject):
                 test_result=test_res,
                 powered_on_hours=raw.powered_on_seconds / 3600.0,
             )
-            if iface == "nvme" or raw.WhichOneof("data") == "nvme":
+            if iface == "NVMe":
                 nv = raw.nvme
                 snap.percent_used = nv.percent_used if nv.HasField("percent_used") else None
                 snap.avail_spare = nv.avail_spare if nv.HasField("avail_spare") else None
@@ -240,7 +240,7 @@ class TelemetryWorker(QtCore.QObject):
             elif raw.WhichOneof("data") == "ata":
                 for attr in raw.ata.attributes:
                     snap.ata_attributes.append(
-                        (attr.id, attr.name, attr.value, attr.worst, attr.threshold, attr.pretty)
+                        (attr.id, attr.name, attr.value, attr.worst, attr.threshold, attr.pretty, attr.pretty_unit)
                     )
             self.smart_ready.emit(disk_id, snap, "")
         except Exception as exc:

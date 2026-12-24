@@ -219,7 +219,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.settings.expanded_sections[store_key] = expanded
         self.settings.save()
         self._sync_view_flags()
-        if self._last_good is not None and expanded:
+        if self._last_good is not None and (expanded or key == "disks"):
             self._render_cards(self._last_good)
 
     @Slot(str)

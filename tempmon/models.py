@@ -203,7 +203,7 @@ class DiskSmartSnapshot:
     power_cycles: int | None = None
     total_read_bytes: int | None = None
     total_written_bytes: int | None = None
-    ata_attributes: list[tuple[int, str, int, int, int, int]] = field(default_factory=list)
+    ata_attributes: list[tuple[int, str, int, int, int, int, int]] = field(default_factory=list)
 
 
 @dataclass

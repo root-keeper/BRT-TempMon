@@ -93,7 +93,7 @@ class CollapsibleCard(QtWidgets.QFrame):
         self._lay.addWidget(self.details_box)
 
     def is_expanded(self) -> bool:
-        return self.details_box.isVisible()
+        return self._expanded
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
@@ -104,7 +104,7 @@ class CollapsibleCard(QtWidgets.QFrame):
         self.btn_toggle.setText(tr("Hide") if self._expanded else tr("Details"))
 
     def _on_toggle(self) -> None:
-        new_state = not self.details_box.isVisible()
+        new_state = not self.is_expanded()
         self.set_expanded(new_state)
         self.toggled.emit(self.key, new_state)
 
@@ -610,7 +610,7 @@ class DisksCard(CollapsibleCard):
 def format_smart_dialog_text(smart: DiskSmartSnapshot) -> str:
     lines = [
         tr("Drive: {0} ({1})", smart.disk_id, smart.interface),
-        tr("SMART status: {0}", telemetry_label(smart.test_result)),
+        tr("Last SMART self-test: {0}", telemetry_label(smart.test_result)),
         tr("Power-on time: {0:.0f} h", smart.powered_on_hours) if smart.powered_on_hours is not None else tr("Power-on time: N/A"),
     ]
     if smart.interface == "NVMe":
@@ -626,7 +626,14 @@ def format_smart_dialog_text(smart: DiskSmartSnapshot) -> str:
             ]
         )
     elif smart.ata_attributes:
-        lines.append(tr("\nKey ATA attributes (ID | Name | Val/Worst/Thresh | Raw):"))
-        for aid, name, val, worst, thresh, raw in smart.ata_attributes[:20]:
-            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  raw={raw}")
+        lines.append(tr("\nKey ATA attributes (ID | Name | Val/Worst/Thresh | Interpreted):"))
+        for aid, name, val, worst, thresh, pretty, unit in smart.ata_attributes[:20]:
+            # UDisks pretty_unit 0 means the interpreted value must be ignored.
+            value = {
+                1: str(pretty),
+                2: f"{pretty}{tr(' ms')}",
+                3: tr("{0} sectors", pretty),
+                4: f"{pretty} mK",
+            }.get(unit, tr("N/A"))
+            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  {value}")
     return "\n".join(line for line in lines if line != "")
