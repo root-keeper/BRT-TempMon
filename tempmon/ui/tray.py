@@ -33,6 +33,7 @@ def make_tray_icon(
     gpu_temp: float | None,
     ram_pct: float | None,
     scale: float = 2.0,
+    offline: bool = False,
 ) -> QtGui.QIcon:
     logical = 64
     px_size = int(logical * scale)
@@ -47,6 +48,14 @@ def make_tray_icon(
     p.setPen(QtCore.Qt.PenStyle.NoPen)
     p.setBrush(QtGui.QColor(15, 15, 22, 210))
     p.drawRoundedRect(QtCore.QRectF(0, 0, logical, logical), 12, 12)
+
+    if offline:
+        # Keep the warning legible at panel size, even without the tooltip.
+        p.setBrush(QtGui.QColor(255, 190, 60))
+        p.drawRoundedRect(QtCore.QRectF(26, 8, 12, 31), 5, 5)
+        p.drawEllipse(QtCore.QRectF(26, 45, 12, 12))
+        p.end()
+        return QtGui.QIcon(pix)
 
     circles = [
         (16.0, 18.0, gradient_color(cpu_temp, 40.0, 80.0), "C"),

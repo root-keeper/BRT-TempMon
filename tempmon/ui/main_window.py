@@ -49,6 +49,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._last_alert: dict[str, float] = {}
         self._last_snap: SystemSnapshot | None = None
         self._last_good: SystemSnapshot | None = None
+        self._last_good_at: float | None = None
         self._quitting = False
         self._gpu_cards: dict[str, GpuCard] = {}
 
@@ -134,21 +135,20 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._apply_card_visibility()
 
     def _init_tray(self) -> None:
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        icon = make_tray_icon(None, None, None, scale=dpr)
-        self.setWindowIcon(icon)
-
-        self.tray = QtWidgets.QSystemTrayIcon(icon, self)
+        self.tray = QtWidgets.QSystemTrayIcon(self)
         menu = QtWidgets.QMenu(self)
 
-        self.act_cpu = QtGui.QAction("CPU: ...", self)
-        self.act_cpu.setEnabled(False)
-        self.act_gpu = QtGui.QAction("GPU: ...", self)
-        self.act_gpu.setEnabled(False)
-        self.act_ram = QtGui.QAction("RAM: ...", self)
-        self.act_ram.setEnabled(False)
-        self.act_disk = QtGui.QAction(tr("Drives: ..."), self)
-        self.act_disk.setEnabled(False)
+        self.act_telemetry = QtGui.QAction(self)
+        self.act_telemetry.setEnabled(False)
+        menu.addAction(self.act_telemetry)
+        self.act_cpu = QtGui.QAction(self)
+        self.act_gpu = QtGui.QAction(self)
+        self.act_ram = QtGui.QAction(self)
+        self.act_disk = QtGui.QAction(self)
+        self._reading_actions = (self.act_cpu, self.act_gpu, self.act_ram, self.act_disk)
+        for action in self._reading_actions:
+            action.setEnabled(False)
+            menu.addAction(action)
 
         self.act_open = QtGui.QAction(tr("Show / hide window"), self)
         self.act_open.triggered.connect(self.toggle_window)
@@ -157,10 +157,6 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.act_quit = QtGui.QAction(tr("Quit"), self)
         self.act_quit.triggered.connect(self.quit_app)
 
-        menu.addAction(self.act_cpu)
-        menu.addAction(self.act_gpu)
-        menu.addAction(self.act_ram)
-        menu.addAction(self.act_disk)
         menu.addSeparator()
         menu.addAction(self.act_open)
         menu.addAction(self.act_settings)
@@ -169,6 +165,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
+        self._update_tray()
         self.tray.show()
 
     def _init_worker(self, start_minimized: bool) -> None:
@@ -315,17 +312,19 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             return
         self._last_snap = snap
         self._update_status(snap)
-        if snap.magpie_error:
+        if snap.magpie_error is not None:
+            self._update_tray()
             return
 
         self._last_good = snap
-        self._update_tray(snap)
+        self._last_good_at = time.monotonic()
+        self._update_tray()
         if self.isVisible():
             self._render_cards(snap)
         self._check_alerts(snap)
 
     def _update_status(self, snap: SystemSnapshot) -> None:
-        if snap.magpie_error:
+        if snap.magpie_error is not None:
             missing = snap.magpie_error == "missing"
             self.lbl_status.setText(tr("Magpie not found") if missing else tr("Magpie unavailable"))
             self.lbl_status.setToolTip(
@@ -339,18 +338,38 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         restarts_txt = tr(" · restarts: {0}", snap.magpie_restarts) if snap.magpie_restarts else ""
         self.lbl_status.setText(tr("Backend: Magpie ({0}{1})", pid_txt, restarts_txt))
 
-    def _update_tray(self, snap: SystemSnapshot) -> None:
-        # Update tray icon & tooltip (cheap even when hidden)
-        gpu = tray_gpu(snap)
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        icon = make_tray_icon(snap.cpu.temp_c, gpu.temp_c if gpu else None, snap.memory.used_pct, scale=dpr)
+    def _update_tray(self) -> None:
+        snap = self._last_good
+        failed = self._last_snap is not None and self._last_snap.magpie_error is not None
+        status = ""
+        if self._last_good_at is None:
+            status = tr("Magpie unavailable · No data") if failed else tr("No data")
+        elif failed:
+            age = int(time.monotonic() - self._last_good_at)
+            status = tr("Connection lost · Stale data ({0} s ago)", age)
+
+        self.act_telemetry.setText(status)
+        self.act_telemetry.setVisible(bool(status))
+        for action in self._reading_actions:
+            action.setVisible(snap is not None)
+
+        gpu = tray_gpu(snap) if snap else None
+        icon = make_tray_icon(
+            snap.cpu.temp_c if snap else None,
+            gpu.temp_c if gpu else None,
+            snap.memory.used_pct if snap else None,
+            scale=max(1.0, float(self.devicePixelRatioF())),
+            offline=failed,
+        )
         self.tray.setIcon(icon)
         self.setWindowIcon(icon)
 
+        if snap is None:
+            self.tray.setToolTip(status)
+            return
         cpu_line, gpu_line, ram_line, disk_line = format_tray_lines(snap, gpu)
-        self.tray.setToolTip(
-            tr("CPU: {0}\nGPU: {1}\nRAM: {2}\nDrive: {3}", cpu_line, gpu_line, ram_line, disk_line)
-        )
+        summary = tr("CPU: {0}\nGPU: {1}\nRAM: {2}\nDrive: {3}", cpu_line, gpu_line, ram_line, disk_line)
+        self.tray.setToolTip(f"{status}\n{summary}" if status else summary)
         self.act_cpu.setText(f"CPU: {cpu_line}")
         self.act_gpu.setText(f"GPU: {gpu_line}")
         self.act_ram.setText(f"RAM: {ram_line}")
@@ -438,12 +457,10 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         else:
             self._update_status(self._last_snap)
         if self._last_good is None:
-            self.act_disk.setText(tr("Drives: ..."))
             self.cpu_card.lbl_main.setText(tr("Loading..."))
             self.mem_card.lbl_main.setText(tr("Loading..."))
             self.disks_card.lbl_empty.setText(tr("Loading..."))
-        else:
-            self._update_tray(self._last_good)
+        self._update_tray()
 
     def open_settings(self) -> None:
         dlg = SettingsDialog(

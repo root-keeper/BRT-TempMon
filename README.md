@@ -70,6 +70,11 @@ problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.c
 
 - **System tray:** HiDPI three-circle gradient indicator (`C` CPU, `G` GPU, `R` RAM),
   compact tooltip, and over-temperature / RAM threshold notifications.
+  If a telemetry request fails, an amber exclamation mark replaces the circles.
+  The tooltip and tray menu mark the last readings as stale and show their age
+  in seconds, updated on each retry. Before the first successful reading, they
+  show “No data”. Cached readings never trigger alerts. Live indicators and
+  alert checks resume automatically when telemetry returns.
 - **CPU:** model, total load, per-thread load and frequency, package and
   per-core temperatures, RAPL power, throttling status, voltage (when exposed by
   hwmon), and frequency governor/driver profile.
@@ -114,9 +119,7 @@ bundled Magpie backend and does not require smartmontools.
   cooldown. The tray identifies the hottest GPU reporting a temperature.
   If all temperatures are unavailable, it shows one GPU’s other metrics
   with N/A for temperature.
-- A desktop with a working system tray is needed for tray controls. While
-  Magpie is unavailable, the tray may retain the last readings. Check the
-  connection status in the main window.
+- A desktop with a working system tray is needed for tray controls.
 - Both Debian packages were tested in containers with Qt offscreen. The
   2.0.1 desktop check used KDE Plasma on Wayland on one Forky system, including
   a real NVMe SMART request. ATA SMART and other GPU combinations were tested

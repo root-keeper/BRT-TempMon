@@ -231,7 +231,7 @@ class LinuxTests(unittest.TestCase):
             self.assertIsNone(frames[-1].cpu.temp_c)
             self.assertIn("compressed", win.mem_card.lbl_extra.text())
 
-    def gpu_window(self):
+    def window_with_mock_worker(self):
         with patch.object(TempMonMainWindow, "_init_worker"):
             win = TempMonMainWindow()
         win._worker = self.worker()
@@ -241,7 +241,7 @@ class LinuxTests(unittest.TestCase):
 
     @patch("tempmon.ui.main_window.time")
     def test_multi_gpu_alerts(self, clock):
-        win = self.gpu_window()
+        win = self.window_with_mock_worker()
         clock.monotonic.return_value = 100
         a = GpuSnapshot("a", "Alpha", temp_c=40, utilization_pct=10)
         b = GpuSnapshot("b", "Beta", temp_c=95, utilization_pct=70)
@@ -283,7 +283,7 @@ class LinuxTests(unittest.TestCase):
 
     @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
     def test_gpu_temperature_recovery(self, _index):
-        win = self.gpu_window()
+        win = self.window_with_mock_worker()
         w = win._worker
         client = w._client
         client.get_cpu.return_value = wire(cpu_pb2.Cpu)
@@ -318,12 +318,80 @@ class LinuxTests(unittest.TestCase):
             self.assertIn("Twin (a): 96°C", win.act_gpu.text())
             self.assertEqual(notify.call_count, 2)
 
+    @patch("tempmon.ui.main_window.time")
+    def test_hidden_tray_stale_language_and_recovery(self, clock):
+        win = self.window_with_mock_worker()
+        self.assertFalse(win.isVisible())
+        a = GpuSnapshot("a", "Alpha", temp_c=40)
+        b = GpuSnapshot("b", "Beta", temp_c=95)
+        live = SystemSnapshot(0, CpuSnapshot(temp_c=52), [a, b], MemorySnapshot(), [])
+        failure = SystemSnapshot(0, CpuSnapshot(), [], MemorySnapshot(), [], magpie_error="timeout")
+        with patch.object(win.tray, "showMessage") as notify:
+            clock.monotonic.return_value = 100
+            win._on_snapshot(live)
+            notify.assert_called_once()
+            self.assertFalse(win.act_telemetry.isVisible())
+            self.assertTrue(win.act_gpu.isVisible())
+            original = win.tray.toolTip()
+            live_icon = win.tray.icon().pixmap(32, 32).toImage()
+
+            clock.monotonic.return_value = 107.9
+            win._on_snapshot(failure)
+            status = "Connection lost · Stale data (7 s ago)"
+            self.assertTrue(win.act_telemetry.isVisible())
+            self.assertEqual(win.act_telemetry.text(), status)
+            self.assertEqual(win.tray.toolTip(), status + "\n" + original)
+            self.assertNotEqual(win.tray.icon().pixmap(32, 32).toImage(), live_icon)
+
+            clock.monotonic.return_value = 112
+            self.switch(win, "ru", "light")
+            self.assertFalse(win.isVisible())
+            self.assertIn("Связь потеряна", win.act_telemetry.text())
+            self.assertIn("Данные устарели (12 с назад)", win.tray.toolTip())
+            self.assertIn("Beta (b): 95°C", win.act_gpu.text())
+            self.assertIn("52°C", win.tray.toolTip())
+            clock.monotonic.return_value = 115
+            win._on_snapshot(failure)
+            self.assertIn("15 с назад", win.act_telemetry.text())
+
+            win._on_snapshot(live)
+            self.assertFalse(win.act_telemetry.isVisible())
+            self.assertNotIn("устарели", win.tray.toolTip())
+            self.assertEqual(win.tray.icon().pixmap(32, 32).toImage(), live_icon)
+            notify.assert_called_once()
+            self.switch(win, "en", "dark")
+            self.assertEqual(win.tray.toolTip(), original)
+            clock.monotonic.return_value = 118
+            win._on_snapshot(failure)
+            self.assertIn("3 s ago", win.tray.toolTip())
+
+    @patch("tempmon.ui.main_window.time")
+    def test_stale_readings_never_alert_after_cooldown(self, clock):
+        win = self.window_with_mock_worker()
+        live = SystemSnapshot(0, CpuSnapshot(temp_c=99), [GpuSnapshot("a", temp_c=99)],
+                              MemorySnapshot(), [])
+        failure = SystemSnapshot(0, CpuSnapshot(), [], MemorySnapshot(), [], magpie_error="")
+        with patch.object(win.tray, "showMessage") as notify:
+            clock.monotonic.return_value = 0
+            win._on_snapshot(live)
+            self.assertEqual(notify.call_count, 2)
+            clock.monotonic.return_value = win.settings.alert_cooldown_s + 1
+            win._on_snapshot(failure)
+            self.assertIn("Stale data", win.tray.toolTip())
+            self.switch(win, "ru", "dark")
+            win._on_snapshot(failure)
+            self.assertEqual(notify.call_count, 2)
+            win._on_snapshot(live)
+            self.assertEqual(notify.call_count, 4)
+
     def test_errors_and_tray_menu(self):
         with patch.object(TempMonMainWindow, "_init_worker"):
             win = TempMonMainWindow()
         self.addCleanup(win.deleteLater)
         self.addCleanup(win.tray.hide)
         win._worker = self.worker()
+        self.assertEqual(win.tray.toolTip(), "No data")
+        self.assertFalse(win.act_cpu.isVisible())
         win._worker._client = None
         frames = []
         win._worker.snapshot_ready.connect(frames.append)
@@ -331,8 +399,13 @@ class LinuxTests(unittest.TestCase):
             win._worker._poll_once()
         win._on_snapshot(frames[0])
         self.assertEqual(win.lbl_status.text(), "Magpie not found")
+        self.assertEqual(win.tray.toolTip(), "Magpie unavailable · No data")
+        self.assertEqual(win.act_telemetry.text(), win.tray.toolTip())
+        self.assertFalse(win.act_gpu.isVisible())
         self.switch(win, "ru", "light")
         self.assertIn("не найден", win.lbl_status.text())
+        self.assertEqual(win.tray.toolTip(), "Magpie недоступен · Нет данных")
+        self.assertEqual(win.act_telemetry.text(), win.tray.toolTip())
         self.assertIn("Соберите", win.lbl_status.toolTip())
         self.assertEqual(win.act_quit.text(), "Выход")
         with patch.object(QtWidgets.QMessageBox, "information") as dialog:
