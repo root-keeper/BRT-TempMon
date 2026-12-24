@@ -63,4 +63,9 @@ while `/sys/block/zram*/mm_stat` is already in bytes).
 | R/W throughput, busy %, response time | Magpie (`rx_speed_bytes_ps`, `tx_speed_bytes_ps`, `busy_percent`, `response_time_ms`) | MiB/s, %, ms | From `/sys/block/*/stat`; does not touch the HDD spindle |
 | Temperature | Magpie (`temperature_milli_k / 1000 - 273.15`), passive `DiskExtraCollector` fallback | °C | NVMe from `hwmon`; ATA from cached UDisks2 `SmartTemperature` property |
 | Additional NVMe sensors (`Sensor 1`, `Sensor 2`) | `DiskExtraCollector` (`/sys/block/<id>/device/hwmon*/temp*_input`) | °C | Passive `hwmon` reads only |
-| SMART attributes and health | Magpie (`DisksRequest.smart`) | — | **Strictly on user click** of the `SMART` button, never polled in the background, so sleeping HDDs are not woken |
+| SMART attributes and last self-test | Magpie (`DisksRequest.smart`) | — | **Strictly on user click** of the `SMART` button, never polled in the background |
+
+ATA values are interpreted using the units reported by UDisks. An unknown
+unit yields N/A. A self-test result describes the last test and does not
+establish overall drive health. TempMon starts no self-tests. Some drivers
+can reset a drive's sleep timer on temperature reads.

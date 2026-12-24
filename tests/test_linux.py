@@ -1,0 +1,361 @@
+"""Run with python3 -m unittest discover -s tests. No hardware or backend needed."""
+
+import ast
+import json
+import os
+from pathlib import Path
+from string import Formatter
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+from tempmon import i18n
+from tempmon.collectors import cpu_extra, disk_extra, gpu_xe_extra
+from tempmon.engine import TelemetryWorker
+from tempmon.proto import cpu_pb2, disks_pb2, gpus_pb2, memory_pb2
+from tempmon.qt_compat import QtCore, QtWidgets
+from tempmon.settings import TempMonSettings, config_file_path
+from tempmon.ui.cards import format_smart_dialog_text
+from tempmon.ui.main_window import TempMonMainWindow
+
+
+def wire(cls, **values):
+    msg = cls(**values)
+    for field in msg.FindInitializationErrors():
+        setattr(msg, field, msg.DESCRIPTOR.fields_by_name[field].default_value)
+    return cls.FromString(msg.SerializeToString())
+
+
+class LinuxTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        env = patch.dict(os.environ, {k: cls.tmp.name for k in (
+            "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
+        env.start()
+        cls.addClassCleanup(env.stop)
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        i18n.set_language("en", "ru_RU")
+        TempMonSettings(language="en").save()
+
+    def test_catalog(self):
+        keys = set()
+        for path in Path(i18n.__file__).parent.rglob("*.py"):
+            if "proto" in path.parts:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr":
+                    if isinstance(node.args[0], ast.Constant):
+                        key = node.args[0].value
+                        keys.add(key)
+                        fields = self.fields(key)
+                        self.assertEqual({int(f[0]) for f in fields}, set(range(len(node.args)-1)), key)
+        keys.update(("None", "Unknown", "Floppy", "Optical", "Aborted", "Fatal Error",
+                     "In Progress", "Compute", "3D+Compute"))
+        self.assertEqual(keys, set(i18n._RU))
+        for key, translation in i18n._RU.items():
+            self.assertNotRegex(key, "[А-Яа-яЁё]")
+            self.assertTrue(translation.strip())
+            self.assertEqual(self.fields(key), self.fields(translation), key)
+
+    @staticmethod
+    def fields(text):
+        return sorted((k, s, c) for _, k, s, c in Formatter().parse(text) if k is not None)
+
+    def test_locale_and_upgrade(self):
+        for choice, locale, expected in [
+            ("system", "ru_RU", "Выход"), ("system", "ru-BY", "Выход"),
+            ("system", "de_DE", "Quit"), ("system", "C", "Quit"),
+            ("en", "ru_RU", "Quit"), ("ru", "en_US", "Выход")
+        ]:
+            i18n.set_language(choice, locale)
+            self.assertEqual(i18n.tr("Quit"), expected)
+        for extra in ({}, {"language": "fr"}, {"language": 7}):
+            config_file_path().write_text(json.dumps(dict(theme_mode="dark", expanded_sections={"cpu": True}, **extra)))
+            settings = TempMonSettings.load()
+            self.assertEqual(settings.language, "system")
+            settings.language = "ru"
+            settings.save()
+            self.assertEqual(TempMonSettings.load(), settings)
+            self.assertTrue(settings.expanded_sections["cpu"])
+            self.assertEqual(settings.theme_mode, "dark")
+
+    def worker(self):
+        with patch.object(cpu_extra.CpuExtraCollector, "_find_cpu_hwmon", return_value=None), \
+                patch.object(cpu_extra.glob, "glob", return_value=[]):
+            worker = TelemetryWorker()
+        worker._client = Mock(pid=123, restart_count=0)
+        return worker
+
+    def test_sysfs(self):
+        root = Path(self.tmp.name)
+        for driver, label in [("coretemp", "Core 0"), ("k10temp", "Tccd1")]:
+            hw = root / driver / "hwmon42"
+            hw.mkdir(parents=True)
+            (hw / "name").write_text(driver)
+            (hw / "temp1_label").write_text(label)
+            sensor = hw / "temp1_input"
+            sensor.write_text("51000")
+            with patch.object(cpu_extra, "Path", side_effect=lambda p: hw.parent if p == "/sys/class/hwmon" else Path(p)), patch.object(cpu_extra.glob, "glob", return_value=[]):
+                cpu = cpu_extra.CpuExtraCollector()
+                self.assertEqual(cpu._read_core_temps(), {label: 51})
+                sensor.unlink()
+                self.assertEqual(cpu._read_core_temps(), {})
+                sensor.write_text("48000")
+                self.assertEqual(cpu._read_core_temps(), {label: 48})
+        hw = root / "nvme7n1/device/hwmon/hwmon22"
+        hw.mkdir(parents=True)
+        (hw / "temp1_input").write_text("43000")
+        with patch.object(disk_extra, "Path", return_value=root):
+            self.assertEqual(disk_extra.DiskExtraCollector().collect("nvme7n1", True).fallback_temp_c, 43)
+
+    def test_smart(self):
+        worker = self.worker()
+        results = []
+        worker.smart_ready.connect(lambda *args: results.append(args))
+        data = disks_pb2.SmartData(powered_on_seconds=7200, last_update_time=10, test_result=1)
+        data.nvme.percent_used = 101
+        data.nvme.media_errors = 0
+        data.nvme.total_data_written = 4096
+        worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
+        worker.fetch_disk_smart("nvme7n1")
+        smart = results[-1][1]
+        self.assertIsNone(smart.avail_spare)
+        self.assertEqual(smart.media_errors, 0)
+        self.assertIn("101%", format_smart_dialog_text(smart))
+        i18n.set_language("ru", "C")
+        self.assertIn("Прерван", format_smart_dialog_text(smart))
+        data.ata.attributes.add(id=197, name="Pending", flags=0, value=99, worst=98,
+                                threshold=1, pretty=3, pretty_unit=3)
+        worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
+        worker.fetch_disk_smart("sda")
+        text = format_smart_dialog_text(results[-1][1])
+        self.assertIn("Pending", text)
+        self.assertIn("Секторов: 3", text)
+        self.assertIn("самотест", text)
+        data.ata.attributes[0].pretty_unit = 0
+        data.ata.attributes[0].pretty = 1234567
+        worker._client.get_disk_smart.return_value = data
+        worker.fetch_disk_smart("sda")
+        text = format_smart_dialog_text(results[-1][1])
+        self.assertNotIn("1234567", text)
+        self.assertIn("н/д", text)
+
+    def switch(self, window, lang, theme, accept=True):
+        def choose():
+            dialog = self.app.activeModalWidget()
+            dialog.cmb_language.setCurrentIndex(dialog.cmb_language.findData(lang))
+            dialog.cmb_theme.setCurrentIndex(dialog.cmb_theme.findData(theme))
+            dialog.accept() if accept else dialog.reject()
+        QtCore.QTimer.singleShot(0, choose)
+        window.open_settings()
+        self.app.processEvents()
+
+    @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
+    def test_live_gui(self, _index):
+        w = self.worker()
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        win._worker = w
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        win.show()
+        self.app.processEvents()
+        self.switch(win, "ru", "light", False)
+        self.assertEqual(win.btn_settings.text(), "Settings")
+        self.switch(win, "ru", "dark")
+        self.assertEqual(win.btn_settings.text(), "Настройки")
+        self.assertTrue(win._theme.is_dark)
+        win.mem_card.btn_toggle.click()
+        client = w._client
+        client.get_cpu.return_value = wire(cpu_pb2.Cpu, name="Ryzen", temperature_celsius=98)
+        client.get_memory.return_value = wire(memory_pb2.Memory, mem_total=100, mem_available=5)
+        client.get_fans.return_value = []
+        kinds = ["NVMe", "SSD", "HDD", "ThumbDrive", "eMMC", "SD"]
+        client.get_disks.return_value = [
+            wire(disks_pb2.Disk, id=k, smart_interface=0, kind=getattr(disks_pb2.DiskKind, k)) for k in kinds]
+        drivers = {"a": "i915", "b": "xe", "c": "amdgpu", "d": "nvidia", "e": "amdgpu"}
+        client.get_gpus.return_value = {
+            k: wire(gpus_pb2.Gpu, id=k, vendor_id=v, device_name="Model "+k)
+            for k, v in zip(drivers, [0x8086, 0x8086, 0x1002, 0x10de, 0x1002])}
+        w._gpu_extra.collect = lambda gid, **kw: gpu_xe_extra.GpuExtraData(driver=drivers[gid])
+        w._cpu_extra.collect = lambda **kw: cpu_extra.CpuExtraData()
+        w._disk_extra.collect = lambda *a, **kw: disk_extra.DiskExtraData()
+        frames = []
+        w.snapshot_ready.connect(frames.append)
+        w._poll_once()
+        with patch.object(win.tray, "showMessage") as notify:
+            win._on_snapshot(frames[-1])
+            self.assertEqual(notify.call_count, 2)
+            self.assertIn("перегрев", notify.call_args_list[0].args[0])
+            self.assertEqual(len(win._gpu_cards), 5)
+            self.assertIn("н/д", win._gpu_cards["b"].lbl_main.text())
+            self.assertIn("Диск", win.tray.toolTip())
+            self.assertIn("Отключён", win.mem_card.lbl_extra.text())
+            self.assertEqual(len(win.disks_card._rows), 6)
+            win.disks_card.btn_toggle.click()
+            win._on_snapshot(frames[-1])
+            self.assertFalse(win.disks_card._rows["SSD"]["btn_smart"].isHidden())
+            win.close()
+            self.assertFalse(win.isVisible())
+            self.switch(win, "en", "light")
+            self.assertEqual(TempMonSettings.load().language, "en")
+            self.assertFalse(win._theme.is_dark)
+            self.assertIn("Drive", win.tray.toolTip())
+            win.act_open.trigger()
+            self.assertTrue(win.isVisible())
+            self.assertTrue(win.disks_card._rows["SSD"]["btn_smart"].isVisible())
+            win.disks_card.btn_toggle.click()
+            win._on_snapshot(frames[-1])
+            self.assertFalse(win.disks_card._rows["SSD"]["btn_smart"].isVisible())
+            self.assertIn("Engines", win._gpu_cards["a"].lbl_engines.text())
+            self.assertIn("Disabled", win.mem_card.lbl_extra.text())
+            self.assertEqual(notify.call_count, 2)
+        client.get_cpu.return_value = wire(cpu_pb2.Cpu, name="Intel")
+        client.get_memory.return_value = wire(memory_pb2.Memory, mem_total=100, mem_available=70,
+                                              swap_total=20, zram_orig_size=12, zram_compr_size=6)
+        for keys in ("ad", "a", "", "ce"):
+            client.get_gpus.return_value = {k: wire(gpus_pb2.Gpu, id=k) for k in keys}
+            client.get_disks.return_value = [] if not keys else [wire(disks_pb2.Disk, id="sdc")]
+            w._poll_once()
+            win._on_snapshot(frames[-1])
+            self.assertEqual(set(win._gpu_cards), set(keys))
+            self.assertEqual(len(win.disks_card._rows), int(bool(keys)))
+            self.assertIsNone(frames[-1].cpu.temp_c)
+            self.assertIn("compressed", win.mem_card.lbl_extra.text())
+
+    def test_errors_and_tray_menu(self):
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        win._worker = self.worker()
+        win._worker._client = None
+        frames = []
+        win._worker.snapshot_ready.connect(frames.append)
+        with patch("tempmon.engine.MagpieClient", side_effect=FileNotFoundError()):
+            win._worker._poll_once()
+        win._on_snapshot(frames[0])
+        self.assertEqual(win.lbl_status.text(), "Magpie not found")
+        self.switch(win, "ru", "light")
+        self.assertIn("не найден", win.lbl_status.text())
+        self.assertIn("Соберите", win.lbl_status.toolTip())
+        self.assertEqual(win.act_quit.text(), "Выход")
+        with patch.object(QtWidgets.QMessageBox, "information") as dialog:
+            win._on_smart_ready("sda", None, "no_data")
+            self.assertIn("нет данных", dialog.call_args.args[2])
+
+    def test_failed_dial_cleanup(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.nng_ipc import NngError
+
+        failed, connected = Mock(), Mock()
+        failed.dial.side_effect = NngError("dial", 1, "not ready")
+        with patch("tempmon.magpie_client.subprocess.Popen") as proc, \
+                patch("tempmon.magpie_client.NngReqSocket", side_effect=[failed, connected]):
+            proc.return_value.poll.return_value = None
+            client = MagpieClient(Path("fake"), Path(self.tmp.name))
+            client.start()
+            failed.close.assert_called_once()
+            connected.close.assert_not_called()
+            client.stop()
+            connected.close.assert_called_once()
+            proc.return_value.terminate.assert_called_once()
+
+    def test_close_during_startup(self):
+        import threading
+
+        started = threading.Event()
+        resume = threading.Event()
+        def slow_start(timeout_s):
+            started.set()
+            resume.wait(2)
+
+        with patch("tempmon.engine.MagpieClient") as factory:
+            factory.return_value.start.side_effect = slow_start
+            win = TempMonMainWindow()
+            win.settings.close_to_tray = False
+            win.show()
+            is_started = started.wait(2)
+            win.close()
+            resume.set()
+            self.assertTrue(win._thread.wait(3000))
+            self.assertTrue(is_started)
+            self.assertFalse(win.tray.isVisible())
+            factory.return_value.stop.assert_called_once()
+            win.deleteLater()
+            self.app.processEvents()
+
+    def test_autostart(self):
+        from tempmon.ui.main_window import autostart_desktop_path
+
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        target = autostart_desktop_path()
+        for root, command in [
+            ("/usr/lib/tempmon", "/usr/bin/tempmon"),
+            ("/path with spaces", '/bin/bash "/path with spaces/launch_linux.sh"'),
+        ]:
+            with patch("tempmon.ui.main_window.app_root_dir", return_value=Path(root)):
+                win._set_autostart(True)
+                self.assertIn(f"Exec={command} --minimized", target.read_text())
+                win._set_autostart(False)
+                self.assertFalse(target.exists())
+
+    def test_nonfinite_samples_and_recovery(self):
+        w = self.worker()
+        client = w._client
+        client.get_memory.return_value = wire(memory_pb2.Memory)
+        client.get_gpus.return_value = {}
+        client.get_fans.return_value = []
+        client.get_disks.return_value = []
+        w._cpu_extra.collect = lambda **kw: cpu_extra.CpuExtraData()
+        frames = []
+        w.snapshot_ready.connect(frames.append)
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        win._worker = w
+        win.show()
+        win.cpu_card.set_expanded(True)
+        with patch.object(win.tray, "showMessage") as notify:
+            for lang, missing in (("en", "N/A"), ("ru", "н/д")):
+                self.switch(win, lang, "light")
+                for bad in (float("nan"), float("inf"), float("-inf")):
+                    before = list(w.history.cpu_usage)
+                    client.get_cpu.return_value = wire(
+                        cpu_pb2.Cpu, total_usage_percent=bad, temperature_celsius=bad,
+                        core_usage_percent=[bad, 0])
+                    w._poll_once()
+                    win._on_snapshot(frames[-1])
+                    self.assertIsNone(frames[-1].cpu.total_usage_pct)
+                    self.assertIsNone(frames[-1].cpu.temp_c)
+                    self.assertEqual(list(w.history.cpu_usage), before)
+                    self.assertEqual(list(w.history.cpu_temp), [])
+                    self.assertIn(missing, win.cpu_card.lbl_main.text())
+                    self.assertIn("T0: " + missing, win.cpu_card.lbl_cores_load.text())
+                    self.assertLess(win.cpu_card.bar_usage.value(), 0)
+                    notify.assert_not_called()
+                    client.get_cpu.return_value = wire(cpu_pb2.Cpu, total_usage_percent=42)
+                    w._poll_once()
+                    win._on_snapshot(frames[-1])
+                    self.assertIn("42%", win.cpu_card.lbl_main.text())
+                    self.assertEqual(win.cpu_card.bar_usage.value(), 42)
+                    self.assertEqual(list(w.history.cpu_usage), before + [42])
+
+    def test_xe_fan_temporarily_unavailable(self):
+        with patch.object(Path, "read_bytes", side_effect=[
+            None, BlockingIOError(), b"\xff", b"nan\n", b"0\n", b"1200\n"
+        ]):
+            for _ in range(4):
+                self.assertIsNone(gpu_xe_extra._read_float("fan1_input"))
+            self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 0)
+            self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 1200)

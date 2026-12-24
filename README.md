@@ -1,6 +1,6 @@
 # BRT™ TempMon
 
-**Version 2.0.0** · **Author:** ByReT (FqU) · **Repository:** <https://github.com/root-keeper/BRT-TempMon>
+**Linux 2.0.1** · **Windows 2.0.0 (experimental)** · **Author:** ByReT (FqU) · **Repository:** <https://github.com/root-keeper/BRT-TempMon>
 
 BRT™ TempMon is a lightweight system and hardware monitor with a compact Qt6
 interface and system-tray integration. The primary implementation targets modern
@@ -8,7 +8,61 @@ Linux desktops and uses a private **Magpie** backend for hardware telemetry. An
 experimental Windows implementation is preserved alongside it.
 
 The application runs unprivileged, keeps telemetry processing local, and displays
-unavailable sensors explicitly as `N/A` instead of silently substituting zero.
+unavailable readings as `N/A` in English or `н/д` in Russian.
+
+## What's new in Linux 2.0.1
+
+Switch languages without restarting TempMon. This update also fixes disk detail
+visibility, SMART labels, missing readings, shutdown and Debian autostart.
+See the [release notes](RELEASE_NOTES_2.0.1.md) and [changelog](CHANGELOG.md).
+
+### Language
+
+Open **Settings → Language** (or **Настройки → Язык**), choose **System default**,
+**English** or **Русский**, and click **OK**. System default uses Russian for
+Russian locales and English for all others. Existing 2.0.0 configurations
+default to the system language. TempMon saves the choice in
+`~/.config/tempmon/config.json` or the corresponding XDG configuration directory.
+
+### Install or upgrade on Debian (amd64)
+
+Check `/etc/os-release` for the Debian codename and run `dpkg --print-architecture`.
+These packages support **amd64**. From the [GitHub releases](https://github.com/root-keeper/BRT-TempMon/releases),
+download **one** 2.0.1 DEB for your system and the accompanying `SHA256SUMS`.
+The two builds have the same package name and version (`tempmon` 2.0.1-1)
+but contain separately compiled Magpie executables.
+
+If upgrading, quit TempMon from the tray first. Your 2.0.0 settings are preserved.
+Run the matching commands in your download directory.
+
+**Debian 13 (Trixie)**
+
+```bash
+grep -F '  tempmon_2.0.1_amd64_debian13.deb' SHA256SUMS | sha256sum -c - &&
+    sudo apt install ./tempmon_2.0.1_amd64_debian13.deb
+```
+
+**Debian 14 (Forky)**
+
+```bash
+grep -F '  tempmon_2.0.1_amd64_debian14.deb' SHA256SUMS | sha256sum -c - &&
+    sudo apt install ./tempmon_2.0.1_amd64_debian14.deb
+```
+
+Launch **BRT™ TempMon** from
+the application menu or run `tempmon` as your regular user. Use `tempmon --minimized`
+to start in the tray. To repair an
+autostart entry created by the 2.0.0 Debian package, disable autostart in
+Settings, save, then enable it again.
+
+To uninstall, disable autostart, quit TempMon and run `sudo apt remove tempmon`.
+Your personal settings remain in the XDG configuration directory.
+
+## Real-world use case
+
+TempMon helped its author notice persistent disk activity in KDE Plasma.
+Separate diagnostic tools were used to investigate the cause, reproduce the
+problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.cgi?id=522615).
 
 ## Features
 
@@ -16,7 +70,7 @@ unavailable sensors explicitly as `N/A` instead of silently substituting zero.
 
 - **System tray:** HiDPI three-circle gradient indicator (`C` CPU, `G` GPU, `R` RAM),
   compact tooltip, and over-temperature / RAM threshold notifications.
-- **CPU:** model, total and kernel load, per-thread load and frequency, package and
+- **CPU:** model, total load, per-thread load and frequency, package and
   per-core temperatures, RAPL power, throttling status, voltage (when exposed by
   hwmon), and frequency governor/driver profile.
 - **GPU:** Intel Xe extended telemetry plus AMD / NVIDIA / i915 support through
@@ -28,8 +82,8 @@ unavailable sensors explicitly as `N/A` instead of silently substituting zero.
   without double-counting compressed pages.
 - **Storage:** physical disks (NVMe, SSD, HDD, USB) discovered in real time with
   model, type, capacity, read/write throughput, busy percentage, response time and
-  temperature. SMART data is queried **only on explicit user click**; sleeping HDDs
-  are never woken in the background.
+  temperature. Open **Details → SMART** to request drive attributes on demand.
+  Background temperature readings depend on the driver and can affect drive sleep timers.
 - **Interface:** compact cards, progress bars, optional history sparklines,
   expandable *Details* sections, automatic light/dark theme detection for KDE,
   configurable update interval and alert thresholds, XDG-compliant settings, and
@@ -38,7 +92,38 @@ unavailable sensors explicitly as `N/A` instead of silently substituting zero.
   on a private NNG IPC socket, automatically restarts it after a crash, and can run
   simultaneously with Mission Center without sharing its sockets or processes.
 
-### Windows (experimental)
+### SMART and drive information
+
+Expand **Drives → Details** and click **SMART** next to a drive. The button
+appears when Magpie reports a SMART interface. The available data depends on
+UDisks2, device support, permissions and any USB bridge. TempMon uses the
+bundled Magpie backend and does not require smartmontools.
+
+- **NVMe** can report percentage used, available spare, host reads and writes,
+  power cycles, unsafe shutdowns and media errors. Percentage used is a vendor
+  estimate of endurance consumed. It can exceed 100% and does not predict failure.
+- **ATA** shows normalized attributes and interpreted values with units where
+  available. An unknown unit gives an unavailable reading.
+- The self-test result describes the last test. It does not establish overall
+  drive health. TempMon never starts a self-test.
+
+### Known limitations and testing
+
+- Sensor coverage varies by hardware, driver and permissions. Extended GPU
+  details are specific to Intel `xe`. On multi-GPU systems the tray and GPU
+  temperature alerts use the first GPU in the list.
+- A desktop with a working system tray is needed for tray controls. While
+  Magpie is unavailable, the tray may retain the last readings. Check the
+  connection status in the main window.
+- Both Debian packages were tested in containers with Qt offscreen. The
+  2.0.1 desktop check used KDE Plasma on Wayland on one Forky system, including
+  a real NVMe SMART request. ATA SMART and other GPU combinations were tested
+  with synthetic data. A fresh Plasma login and desktop notification delivery
+  were not tested.
+- The [Mission Center comparisons and resource measurements](TESTS.md) were
+  recorded for **2.0.0**. No comparative benchmarks were run for 2.0.1.
+
+### Windows 2.0.0 (experimental)
 
 Two original Windows tray implementations are kept in the repository:
 
@@ -48,7 +133,7 @@ Two original Windows tray implementations are kept in the repository:
   the bundled `LibreHardwareMonitorLib.dll` in-process through pythonnet.
 
 The Windows code and runtime assemblies are preserved for reference and future
-work, but are not verified as part of this reissue. See
+work, but are not tested for Linux 2.0.1. See
 [WINDOWS_LHM.md](WINDOWS_LHM.md).
 
 ## Architecture
@@ -76,7 +161,7 @@ For details, see:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — components, IPC, collector boundaries, relocatability
 - [METRICS.md](METRICS.md) — metric sources, units and fallbacks
-- [TESTS.md](TESTS.md) — benchmark and reliability results with raw data
+- [TESTS.md](TESTS.md) — **2.0.0** benchmarks and reliability results with raw data
 - [WINDOWS_LHM.md](WINDOWS_LHM.md) — experimental Windows implementation and LibreHardwareMonitor
 
 ## Project layout
@@ -85,6 +170,7 @@ For details, see:
 | :--- | :--- |
 | `tempmon_linux.py`, `launch_linux.sh` | Relocatable Linux entry point |
 | `tempmon/` | Qt6 UI, telemetry engine, Magpie IPC client, collectors, generated Protobuf bindings |
+| `tests/` | Offline Qt, localization, lifecycle and telemetry regression tests |
 | `scripts/` | Pinned Magpie build, Protobuf regeneration, DEB packaging and benchmark utilities |
 | `third_party/magpie/` | Pinned Magpie source snapshot, local patch, version pins and notices |
 | `assets/`, `integration/` | Icon and example desktop integration files |
@@ -98,14 +184,18 @@ them from the pinned inputs as described below.
 
 ### Linux
 
-Tested on Debian GNU/Linux 14 (Forky), KDE Plasma 6 Wayland, Intel Core i5-10400F
-and Intel Arc B580 (`xe`). Other modern Linux distributions with equivalent
-packages and kernel interfaces should work.
+The packaged targets are Debian 13 (Trixie) and Debian 14 (Forky) on amd64.
+Other Linux distributions require equivalent libraries and kernel interfaces
+and have not been verified for 2.0.1.
 
-Runtime packages on Debian 14:
+Runtime packages for running from source on Debian 13 and 14:
 
 ```bash
-sudo apt install python3 python3-pyqt6 python3-protobuf libnng1 libdrm2 libudev1 libgbm1
+sudo apt install python3 python3-pyqt6 python3-protobuf libdrm2 libudev1 libgbm1 qt6-wayland
+# Debian 13
+sudo apt install libnng1
+# Debian 14 (use this instead of libnng1)
+sudo apt install libnng2
 ```
 
 `PySide6` is supported as a fallback when `PyQt6` is unavailable. Python 3.11 or
@@ -114,12 +204,17 @@ DRM and `/proc` interfaces are used read-only. The extended Intel GPU collector 
 specific to the `xe` driver; other GPUs rely on Magpie/nvtop telemetry.
 
 Additional packages for building Magpie, regenerating Protobuf modules, or building
-the Debian package on Debian 14:
+the Debian package on either target:
 
 ```bash
-sudo apt install cargo rustc git patch cmake ninja-build pkg-config protobuf-compiler \
+sudo apt install build-essential dpkg-dev git patch cmake ninja-build pkg-config protobuf-compiler \
     libdrm-dev libudev-dev libgbm-dev rsync
 ```
+
+Use Rust **1.97.0** with Cargo on both targets, as in BRT™ Build. If you use
+rustup, run `rustup toolchain install 1.97.0 --profile minimal` and
+`export RUSTUP_TOOLCHAIN=1.97.0` in the build shell. The default Trixie
+compiler is too old for the locked dependencies.
 
 ### Windows
 
@@ -152,6 +247,10 @@ pinned nvtop source tarball (verified against its SHA-256 in
 
 ### User-level installation (no root)
 
+After building Magpie, choose one installation command below. The desktop
+entries point to this checkout, so keep it in place. The uninstall commands
+apply only to this user-level integration.
+
 ```bash
 ./install_linux.sh              # application menu entry and icon
 ./install_linux.sh --autostart  # also enable KDE Plasma autostart (--minimized)
@@ -159,14 +258,30 @@ pinned nvtop source tarball (verified against its SHA-256 in
 ./uninstall_linux.sh --purge-config
 ```
 
-### Build and install the Debian package
+### Build and install the Debian package locally
+
+Use separate amd64 environments and clean source trees for Trixie and Forky.
+For example, use rootless Podman with `debian:trixie` and `debian:forky`.
+Install the build tools above inside each environment, then build Magpie there.
+Keep Cargo targets and the generated binaries separate. The following commands
+run in a build directory without spaces (for example, /work) with Rust 1.97.0 active.
 
 `scripts/build_deb.sh` requires the generated `bin/tempmon-magpie` and
-`share/hw.db`, plus `rsync` and `dpkg-deb`:
+`share/hw.db`, plus `rsync`, `dpkg-shlibdeps` and `dpkg-deb`:
 
 ```bash
+export CARGO_BUILD_JOBS=2
+CFLAGS="-ffile-prefix-map=$PWD/=" ./scripts/build_magpie.sh
+python3 -m unittest discover -s tests -v
 ./scripts/build_deb.sh
-sudo apt install ./dist/tempmon_2.0.0_amd64.deb
+dpkg-deb --info dist/tempmon_2.0.1_amd64.deb
+```
+
+Copy each output to a separate file with the distribution suffix shown above.
+To install or remove the local build on a matching system:
+
+```bash
+sudo apt install ./dist/tempmon_2.0.1_amd64.deb
 sudo apt remove tempmon
 ```
 
@@ -186,13 +301,12 @@ packs the same install tree: `/usr/bin/tempmon`, the private Magpie files,
 `hw.db`, the desktop entry, the icon, and the license documents under
 `/usr/share/doc/tempmon`. Shared-library dependencies are detected from the
 Magpie executable. Python, Qt6, Protobuf, and NNG stay explicit:
-`python3 (>= 3.11)`, `python3-pyqt6`, `python3-protobuf`, and `libnng1`.
+`python3 (>= 3.11)`, `python3-pyqt6`, `python3-protobuf`, and either `libnng1` (Trixie) or `libnng2` (Forky).
 `libdrm2` stays explicit as well: Magpie reaches DRM through `libgbm1` and does
 not link `libdrm.so.2` directly.
 
-AppImage, RPM, ARM64, and Windows are not selected. The workflow does not
-publish a GitHub Release. It installs the package, checks that the staged files
-are present, removes the package, and does not launch the GUI.
+AppImage, RPM, ARM64, and Windows are not selected. Publishing is disabled. The 2.0.1 packages were built and tested locally
+using separate rootless Podman environments.
 
 ### Rebuilding generated files
 

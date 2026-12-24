@@ -2,6 +2,7 @@
 Type=Application
 Name=BRT™ TempMon
 Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Comment[ru]=Мониторинг оборудования и температуры на базе Magpie
 Exec=/usr/bin/tempmon --minimized
 Icon=tempmon
 Terminal=false

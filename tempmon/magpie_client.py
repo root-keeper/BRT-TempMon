@@ -175,6 +175,7 @@ class MagpieClient:
                 raise MagpieError(
                     f"Magpie exited during startup (rc={self._proc.returncode}): {stderr_txt}"
                 )
+            sock = None
             try:
                 sock = NngReqSocket(recv_timeout_ms=self.recv_timeout_ms, send_timeout_ms=1500)
                 sock.dial(self._socket_url)
@@ -182,7 +183,10 @@ class MagpieClient:
                 return
             except NngError as exc:
                 last_err = exc
-                time.sleep(0.05)
+            finally:
+                if sock is not None and self._sock is not sock:
+                    sock.close()
+            time.sleep(0.05)
 
         self._stop_locked()
         raise MagpieError(f"Timed out connecting to Magpie at {self._socket_url}: {last_err}")

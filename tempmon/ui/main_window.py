@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 
+from tempmon.i18n import set_language, tr
 from tempmon import __app_name__, __version__
 from tempmon.engine import TelemetryWorker
 from tempmon.models import DiskSmartSnapshot, SystemSnapshot
@@ -43,9 +44,11 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def __init__(self, start_minimized: bool = False) -> None:
         super().__init__()
         self.settings = TempMonSettings.load()
+        set_language(self.settings.language, QtCore.QLocale.system().name())
         self._theme: PaletteTheme = resolve_theme(self.settings.theme_mode)
         self._last_alert: dict[str, float] = {}
         self._last_snap: SystemSnapshot | None = None
+        self._last_good: SystemSnapshot | None = None
         self._quitting = False
         self._gpu_cards: dict[str, GpuCard] = {}
 
@@ -72,12 +75,12 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         title_box.setSpacing(1)
         self.lbl_title = QtWidgets.QLabel(__app_name__)
         self.lbl_title.setObjectName("title")
-        self.lbl_status = QtWidgets.QLabel("Подключение к Magpie...")
+        self.lbl_status = QtWidgets.QLabel(tr("Connecting to Magpie..."))
         self.lbl_status.setObjectName("sub")
         title_box.addWidget(self.lbl_title)
         title_box.addWidget(self.lbl_status)
 
-        self.btn_settings = QtWidgets.QPushButton("Настройки")
+        self.btn_settings = QtWidgets.QPushButton(tr("Settings"))
         self.btn_settings.clicked.connect(self.open_settings)
         hdr.addLayout(title_box, 1)
         hdr.addWidget(self.btn_settings, 0)
@@ -118,9 +121,9 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
         # Bottom bar
         btns = QtWidgets.QHBoxLayout()
-        self.btn_hide = QtWidgets.QPushButton("Свернуть в трей")
+        self.btn_hide = QtWidgets.QPushButton(tr("Minimize to tray"))
         self.btn_hide.clicked.connect(self.hide)
-        self.btn_quit = QtWidgets.QPushButton("Выход")
+        self.btn_quit = QtWidgets.QPushButton(tr("Quit"))
         self.btn_quit.setObjectName("danger")
         self.btn_quit.clicked.connect(self.quit_app)
         btns.addWidget(self.btn_hide)
@@ -144,25 +147,25 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.act_gpu.setEnabled(False)
         self.act_ram = QtGui.QAction("RAM: ...", self)
         self.act_ram.setEnabled(False)
-        self.act_disk = QtGui.QAction("Диски: ...", self)
+        self.act_disk = QtGui.QAction(tr("Drives: ..."), self)
         self.act_disk.setEnabled(False)
 
-        act_open = QtGui.QAction("Открыть / Скрыть панель", self)
-        act_open.triggered.connect(self.toggle_window)
-        act_settings = QtGui.QAction("Настройки...", self)
-        act_settings.triggered.connect(self.open_settings)
-        act_quit = QtGui.QAction("Выход", self)
-        act_quit.triggered.connect(self.quit_app)
+        self.act_open = QtGui.QAction(tr("Show / hide window"), self)
+        self.act_open.triggered.connect(self.toggle_window)
+        self.act_settings = QtGui.QAction(tr("Settings..."), self)
+        self.act_settings.triggered.connect(self.open_settings)
+        self.act_quit = QtGui.QAction(tr("Quit"), self)
+        self.act_quit.triggered.connect(self.quit_app)
 
         menu.addAction(self.act_cpu)
         menu.addAction(self.act_gpu)
         menu.addAction(self.act_ram)
         menu.addAction(self.act_disk)
         menu.addSeparator()
-        menu.addAction(act_open)
-        menu.addAction(act_settings)
+        menu.addAction(self.act_open)
+        menu.addAction(self.act_settings)
         menu.addSeparator()
-        menu.addAction(act_quit)
+        menu.addAction(self.act_quit)
 
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
@@ -178,6 +181,12 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._worker.moveToThread(self._thread)
 
         self._thread.started.connect(self._worker.start_worker)
+        # quit() is thread-safe. Cleanup must finish before the event loop stops,
+        # even when the GUI is waiting for exit during session shutdown.
+        self._worker.stopped.connect(self._thread.quit, QtCore.Qt.ConnectionType.DirectConnection)
+        self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.finished.connect(self._finish_quit)
+        QtWidgets.QApplication.instance().aboutToQuit.connect(self._wait_for_backend)
         self._worker.snapshot_ready.connect(self._on_snapshot)
         self._worker.smart_ready.connect(self._on_smart_ready)
 
@@ -192,8 +201,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def _apply_theme(self) -> None:
         self._theme = resolve_theme(self.settings.theme_mode)
         self.setStyleSheet(build_stylesheet(self._theme))
-        if self._last_snap is not None:
-            self._render_cards(self._last_snap)
+        if self._last_good is not None:
+            self._render_cards(self._last_good)
 
     def _apply_card_visibility(self) -> None:
         self.cpu_card.setVisible(self.settings.show_cpu)
@@ -216,8 +225,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.settings.expanded_sections[store_key] = expanded
         self.settings.save()
         self._sync_view_flags()
-        if self._last_snap is not None and expanded:
-            self._render_cards(self._last_snap)
+        if self._last_good is not None and (expanded or key == "disks"):
+            self._render_cards(self._last_good)
 
     @Slot(str)
     def _on_smart_clicked(self, disk_id: str) -> None:
@@ -227,9 +236,16 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def _on_smart_ready(
         self, disk_id: str, smart: DiskSmartSnapshot | None, error_msg: str
     ) -> None:
+        if self._quitting:
+            return
         if smart is None:
+            message = {
+                "unavailable": tr("Magpie unavailable"),
+                "no_data": tr("No SMART data for this drive"),
+                "read_error": tr("Could not read SMART data"),
+            }.get(error_msg, tr("SMART data unavailable"))
             QtWidgets.QMessageBox.information(
-                self, f"SMART · {disk_id}", error_msg or "SMART-данные недоступны"
+                self, f"SMART · {disk_id}", message
             )
             return
         QtWidgets.QMessageBox.information(
@@ -296,16 +312,35 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     @Slot(object)
     def _on_snapshot(self, snap: SystemSnapshot) -> None:
+        if self._quitting:
+            return
         self._last_snap = snap
-
+        self._update_status(snap)
         if snap.magpie_error:
-            self.lbl_status.setText(f"Magpie ошибка: {snap.magpie_error}")
             return
 
-        pid_txt = f"pid {snap.magpie_pid}" if snap.magpie_pid else "offline"
-        restarts_txt = f" · рестартов: {snap.magpie_restarts}" if snap.magpie_restarts else ""
-        self.lbl_status.setText(f"Бэкенд: Magpie ({pid_txt}{restarts_txt})")
+        self._last_good = snap
+        self._update_tray(snap)
+        if self.isVisible():
+            self._render_cards(snap)
+        self._check_alerts(snap)
 
+    def _update_status(self, snap: SystemSnapshot) -> None:
+        if snap.magpie_error:
+            missing = snap.magpie_error == "missing"
+            self.lbl_status.setText(tr("Magpie not found") if missing else tr("Magpie unavailable"))
+            self.lbl_status.setToolTip(
+                tr("Build or install tempmon-magpie.") if missing
+                else tr("Could not retrieve telemetry from Magpie.")
+            )
+            return
+
+        self.lbl_status.setToolTip("")
+        pid_txt = f"pid {snap.magpie_pid}" if snap.magpie_pid else tr("offline")
+        restarts_txt = tr(" · restarts: {0}", snap.magpie_restarts) if snap.magpie_restarts else ""
+        self.lbl_status.setText(tr("Backend: Magpie ({0}{1})", pid_txt, restarts_txt))
+
+    def _update_tray(self, snap: SystemSnapshot) -> None:
         # Update tray icon & tooltip (cheap even when hidden)
         primary_gpu_temp = snap.gpus[0].temp_c if snap.gpus else None
         dpr = max(1.0, float(self.devicePixelRatioF()))
@@ -315,35 +350,34 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
         cpu_line, gpu_line, ram_line, disk_line = format_tray_lines(snap)
         self.tray.setToolTip(
-            f"CPU: {cpu_line}\nGPU: {gpu_line}\nRAM: {ram_line}\nДиск: {disk_line}"
+            tr("CPU: {0}\nGPU: {1}\nRAM: {2}\nDrive: {3}", cpu_line, gpu_line, ram_line, disk_line)
         )
         self.act_cpu.setText(f"CPU: {cpu_line}")
         self.act_gpu.setText(f"GPU: {gpu_line}")
         self.act_ram.setText(f"RAM: {ram_line}")
-        self.act_disk.setText(f"Диск: {disk_line}")
+        self.act_disk.setText(tr("Drive: {0}", disk_line))
 
-        if self.isVisible():
-            self._render_cards(snap)
-
+    def _check_alerts(self, snap: SystemSnapshot) -> None:
+        primary_gpu_temp = snap.gpus[0].temp_c if snap.gpus else None
         if self.settings.alerts_enabled:
             if snap.cpu.temp_c is not None and snap.cpu.temp_c >= self.settings.cpu_crit_temp and self._can_alert("cpu"):
                 self.tray.showMessage(
-                    "CPU перегрев",
+                    tr("CPU overheating"),
                     f"CPU: {snap.cpu.temp_c:.0f}°C",
                     QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
                     5000,
                 )
             if primary_gpu_temp is not None and primary_gpu_temp >= self.settings.gpu_crit_temp and self._can_alert("gpu"):
                 self.tray.showMessage(
-                    "GPU перегрев",
+                    tr("GPU overheating"),
                     f"GPU: {primary_gpu_temp:.0f}°C",
                     QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
                     5000,
                 )
             if snap.memory.used_pct is not None and snap.memory.used_pct >= self.settings.ram_crit_pct and self._can_alert("ram"):
                 self.tray.showMessage(
-                    "RAM почти заполнена",
-                    f"Использовано: {snap.memory.used_pct:.0f}%",
+                    tr("High memory usage"),
+                    tr("Used: {0:.0f}%", snap.memory.used_pct),
                     QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
                     5000,
                 )
@@ -353,15 +387,21 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         try:
             if enabled:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                launcher = app_root_dir() / "launch_linux.sh"
-                icon_path = app_root_dir() / "assets" / "tempmon.svg"
-                icon_val = str(icon_path) if icon_path.is_file() else "utilities-system-monitor"
+                root = app_root_dir()
+                if root == Path("/usr/lib/tempmon"):
+                    command = "/usr/bin/tempmon"
+                    icon_val = "tempmon"
+                else:
+                    launcher = root / "launch_linux.sh"
+                    command = f'/bin/bash "{launcher}"'
+                    icon_val = str(root / "assets" / "tempmon.svg")
                 target.write_text(
                     "[Desktop Entry]\n"
                     "Type=Application\n"
                     "Name=BRT™ TempMon\n"
                     "Comment=Lightweight Magpie-based System Monitor\n"
-                    f'Exec=/bin/bash "{launcher}" --minimized\n'
+                    "Comment[ru]=Мониторинг оборудования на базе Magpie\n"
+                    f'Exec={command} --minimized\n'
                     f"Icon={icon_val}\n"
                     "Terminal=false\n"
                     "Categories=System;Monitor;\n"
@@ -371,7 +411,33 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             elif target.exists():
                 target.unlink()
         except OSError:
-            pass
+            QtWidgets.QMessageBox.warning(
+                self, tr("Settings"), tr("Could not update the autostart entry at {0}.", target)
+            )
+
+    def _retranslate(self) -> None:
+        set_language(self.settings.language, QtCore.QLocale.system().name())
+        self.btn_settings.setText(tr("Settings"))
+        self.btn_hide.setText(tr("Minimize to tray"))
+        self.btn_quit.setText(tr("Quit"))
+        self.act_open.setText(tr("Show / hide window"))
+        self.act_settings.setText(tr("Settings..."))
+        self.act_quit.setText(tr("Quit"))
+        self.mem_card.lbl_title.setText(tr("Memory and swap / ZRAM"))
+        self.disks_card.lbl_title.setText(tr("Drives"))
+        for card in (self.cpu_card, self.mem_card, self.disks_card, *self._gpu_cards.values()):
+            card.retranslate_toggle()
+        if self._last_snap is None:
+            self.lbl_status.setText(tr("Connecting to Magpie..."))
+        else:
+            self._update_status(self._last_snap)
+        if self._last_good is None:
+            self.act_disk.setText(tr("Drives: ..."))
+            self.cpu_card.lbl_main.setText(tr("Loading..."))
+            self.mem_card.lbl_main.setText(tr("Loading..."))
+            self.disks_card.lbl_empty.setText(tr("Loading..."))
+        else:
+            self._update_tray(self._last_good)
 
     def open_settings(self) -> None:
         dlg = SettingsDialog(
@@ -379,16 +445,20 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             autostart_enabled=autostart_desktop_path().exists(),
             parent=self,
         )
-        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+        result = dlg.exec()
+        dlg.deleteLater()
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            previous = self.settings.language
             want_autostart = dlg.apply_to(self.settings)
             self.settings.save()
-            self._set_autostart(want_autostart)
+            if previous != self.settings.language:
+                self._retranslate()
+            if want_autostart != autostart_desktop_path().exists():
+                self._set_autostart(want_autostart)
             self._req_interval.emit(self.settings.update_interval_ms)
             self._apply_card_visibility()
             self._apply_theme()
             self._sync_view_flags()
-            if self._last_snap is not None:
-                self._render_cards(self._last_snap)
 
     def _on_tray_activated(self, reason: QtWidgets.QSystemTrayIcon.ActivationReason) -> None:
         if reason in (
@@ -408,8 +478,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
         self._sync_view_flags(visible=True)
-        if self._last_snap is not None:
-            self._render_cards(self._last_snap)
+        if self._last_good is not None:
+            self._render_cards(self._last_good)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:  # noqa: N802
         super().hideEvent(event)
@@ -426,20 +496,26 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             event.ignore()
             self.hide()
             return
-        self._shutdown_backend()
+        self.quit_app()
         event.accept()
 
-    def _shutdown_backend(self) -> None:
+    @Slot()
+    def quit_app(self) -> None:
         if self._quitting:
             return
         self._quitting = True
-        self._req_stop.emit()
-        self._thread.quit()
-        self._thread.wait(4000)
-
-    def quit_app(self) -> None:
-        self._shutdown_backend()
         self.tray.hide()
-        app = QtWidgets.QApplication.instance()
-        if app is not None:
-            app.quit()
+        self.hide()
+        self._thread.requestInterruption()
+        self._req_stop.emit()
+
+    @Slot()
+    def _wait_for_backend(self) -> None:
+        # External quit (e.g. desktop logout) can bypass closeEvent.
+        self.quit_app()
+        self._thread.wait()
+
+    @Slot()
+    def _finish_quit(self) -> None:
+        if self._quitting:
+            QtWidgets.QApplication.quit()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import fcntl
+import math
 import os
 import struct
 import time
@@ -46,8 +47,11 @@ class _XeMemRegion(ctypes.Structure):
 
 def _read_text(path: Path | str) -> str | None:
     try:
-        return Path(path).read_text(encoding="utf-8").strip()
-    except OSError:
+        # A temporarily unavailable sysfs attribute can return EAGAIN.
+        # Python 3.13's text decoder cannot handle the resulting None.
+        data = Path(path).read_bytes()
+        return data.decode("utf-8").strip() if data is not None else None
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -56,7 +60,8 @@ def _read_float(path: Path | str, scale: float = 1.0) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw) * scale
+        value = float(raw) * scale
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 

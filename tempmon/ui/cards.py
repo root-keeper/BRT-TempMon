@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from tempmon.i18n import telemetry_label, tr
 from tempmon.models import (
     CpuSnapshot,
     DiskSmartSnapshot,
@@ -33,10 +34,17 @@ def _bar_chunk_color(pct: float | None, accent: str) -> str:
     return accent
 
 
+def _set_percent(bar: QtWidgets.QProgressBar, value: float | None) -> None:
+    if value is None:
+        bar.reset()
+    else:
+        bar.setValue(round(value))
+
+
 def _make_bar() -> QtWidgets.QProgressBar:
     bar = QtWidgets.QProgressBar()
     bar.setRange(0, 100)
-    bar.setValue(0)
+    bar.reset()
     bar.setTextVisible(False)
     bar.setFixedHeight(7)
     return bar
@@ -68,7 +76,9 @@ class CollapsibleCard(QtWidgets.QFrame):
         self.lbl_title.setObjectName("sec")
         self.lbl_title.setWordWrap(True)
 
-        self.btn_toggle = QtWidgets.QPushButton("Скрыть" if expanded else "Подробнее")
+        self._expanded = expanded
+        self.btn_toggle = QtWidgets.QPushButton()
+        self.retranslate_toggle()
         self.btn_toggle.setObjectName("linkbtn")
         self.btn_toggle.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.clicked.connect(self._on_toggle)
@@ -90,14 +100,18 @@ class CollapsibleCard(QtWidgets.QFrame):
         self._lay.addWidget(self.details_box)
 
     def is_expanded(self) -> bool:
-        return self.details_box.isVisible()
+        return self._expanded
 
     def set_expanded(self, expanded: bool) -> None:
+        self._expanded = expanded
         self.details_box.setVisible(expanded)
-        self.btn_toggle.setText("Скрыть" if expanded else "Подробнее")
+        self.retranslate_toggle()
+
+    def retranslate_toggle(self) -> None:
+        self.btn_toggle.setText(tr("Hide") if self._expanded else tr("Details"))
 
     def _on_toggle(self) -> None:
-        new_state = not self.details_box.isVisible()
+        new_state = not self.is_expanded()
         self.set_expanded(new_state)
         self.toggled.emit(self.key, new_state)
 
@@ -105,7 +119,7 @@ class CollapsibleCard(QtWidgets.QFrame):
 class CpuCard(CollapsibleCard):
     def __init__(self, expanded: bool = False, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__("cpu", "CPU", expanded=expanded, parent=parent)
-        self.lbl_main = QtWidgets.QLabel("Загрузка...")
+        self.lbl_main = QtWidgets.QLabel(tr("Loading..."))
         self.lbl_main.setObjectName("val")
         self.lbl_main.setWordWrap(True)
 
@@ -139,7 +153,7 @@ class CpuCard(CollapsibleCard):
         show_spark: bool,
         theme: PaletteTheme,
     ) -> None:
-        self.lbl_title.setText(f"CPU · {cpu.name}")
+        self.lbl_title.setText(f"CPU · {tr('Unknown CPU') if cpu.name == 'Unknown CPU' else cpu.name}")
         main_txt = "  |  ".join(
             [
                 fmt_temp(cpu.temp_c),
@@ -151,7 +165,7 @@ class CpuCard(CollapsibleCard):
         self.lbl_main.setText(main_txt)
 
         pct = cpu.total_usage_pct
-        self.bar_usage.setValue(int(round(pct)) if pct is not None else 0)
+        _set_percent(self.bar_usage, pct)
         col = _bar_chunk_color(pct, theme.accent)
         self.bar_usage.setStyleSheet(
             f"QProgressBar::chunk {{ background-color: {col}; border-radius: 4px; }}"
@@ -168,9 +182,9 @@ class CpuCard(CollapsibleCard):
                     f"{k.replace('Core ', 'C')}: {fmt_temp(v)}"
                     for k, v in cpu.core_temps_c.items()
                 ]
-                self.lbl_cores_temp.setText("Темп. ядер: " + "  ".join(t_parts))
+                self.lbl_cores_temp.setText(tr("Core temps: ") + "  ".join(t_parts))
             else:
-                self.lbl_cores_temp.setText("Темп. ядер: N/A")
+                self.lbl_cores_temp.setText(tr("Core temps: N/A"))
 
             if cpu.core_usage_pct:
                 u_parts = []
@@ -178,17 +192,22 @@ class CpuCard(CollapsibleCard):
                     f_str = ""
                     if idx < len(cpu.core_freqs_mhz) and cpu.core_freqs_mhz[idx] is not None:
                         f_str = f" ({cpu.core_freqs_mhz[idx]:.0f}M)"
-                    u_parts.append(f"T{idx}: {u:.0f}%{f_str}")
-                self.lbl_cores_load.setText("Потоки: " + " · ".join(u_parts))
+                    u_parts.append(f"T{idx}: {fmt_pct(u)}{f_str}")
+                self.lbl_cores_load.setText(tr("Threads: ") + " · ".join(u_parts))
             else:
-                self.lbl_cores_load.setText("Потоки: N/A")
+                self.lbl_cores_load.setText(tr("Threads: N/A"))
 
-            thr = cpu.throttle_summary or "N/A"
-            gov = cpu.governor or "N/A"
-            drv = cpu.driver or "N/A"
+            thr = telemetry_label(cpu.throttle_summary)
+            gov = cpu.governor or tr("N/A")
+            drv = cpu.driver or tr("N/A")
             self.lbl_extra.setText(
-                f"Напряжение: {fmt_volts(cpu.voltage_v)}  |  "
-                f"Троттлинг: {thr}  |  Профиль: {gov} ({drv})"
+                tr(
+                    "Voltage: {0}  |  Throttling: {1}  |  Governor: {2} ({3})",
+                    fmt_volts(cpu.voltage_v),
+                    thr,
+                    gov,
+                    drv,
+                )
             )
 
 
@@ -202,12 +221,12 @@ class GpuCard(CollapsibleCard):
         super().__init__(f"gpu:{gpu_id}", f"GPU · {gpu_id}", expanded=expanded, parent=parent)
         self.gpu_id = gpu_id
 
-        self.lbl_main = QtWidgets.QLabel("Загрузка...")
+        self.lbl_main = QtWidgets.QLabel(tr("Loading..."))
         self.lbl_main.setObjectName("val")
         self.lbl_main.setWordWrap(True)
 
         self.bar_util = _make_bar()
-        self.lbl_vram = QtWidgets.QLabel("VRAM: N/A")
+        self.lbl_vram = QtWidgets.QLabel(tr("VRAM: N/A"))
         self.lbl_vram.setObjectName("dim")
         self.bar_vram = _make_bar()
 
@@ -249,7 +268,7 @@ class GpuCard(CollapsibleCard):
         theme: PaletteTheme,
     ) -> None:
         drv = f" · {gpu.driver}" if gpu.driver else ""
-        self.lbl_title.setText(f"GPU · {gpu.name}{drv}")
+        self.lbl_title.setText(f"GPU · {tr('Unknown GPU') if gpu.name == 'Unknown GPU' else gpu.name}{drv}")
 
         self.lbl_main.setText(
             "  |  ".join(
@@ -263,7 +282,7 @@ class GpuCard(CollapsibleCard):
         )
 
         util = gpu.utilization_pct
-        self.bar_util.setValue(int(round(util)) if util is not None else 0)
+        _set_percent(self.bar_util, util)
         u_col = _bar_chunk_color(util, theme.accent)
         self.bar_util.setStyleSheet(
             f"QProgressBar::chunk {{ background-color: {u_col}; border-radius: 4px; }}"
@@ -278,14 +297,14 @@ class GpuCard(CollapsibleCard):
             self.bar_vram.setValue(int(round(vpct)))
             v_col = _bar_chunk_color(vpct, theme.title)
         else:
-            vram_txt = "VRAM: N/A"
-            self.bar_vram.setValue(0)
+            vram_txt = tr("VRAM: N/A")
+            self.bar_vram.reset()
             v_col = theme.title
 
         if gpu.gtt_total_bytes and gpu.gtt_used_bytes is not None:
             vram_txt += f"   |   GTT: {fmt_bytes(gpu.gtt_used_bytes)} / {fmt_bytes(gpu.gtt_total_bytes)}"
         else:
-            vram_txt += "   |   GTT: N/A"
+            vram_txt += tr("   |   GTT: N/A")
 
         self.lbl_vram.setText(vram_txt)
         self.bar_vram.setStyleSheet(
@@ -304,26 +323,39 @@ class GpuCard(CollapsibleCard):
                 video_val = max(vals) if vals else None
 
             self.lbl_engines.setText(
-                f"Движки: Render/3D {fmt_pct(gpu.render_pct)} · Compute {fmt_pct(gpu.compute_pct)} · "
-                f"Video {fmt_pct(video_val)} · Copy {fmt_pct(gpu.copy_pct)}"
+                tr(
+                    "Engines: Render/3D {0} · Compute {1} · Video {2} · Copy {3}",
+                    fmt_pct(gpu.render_pct),
+                    fmt_pct(gpu.compute_pct),
+                    fmt_pct(video_val),
+                    fmt_pct(gpu.copy_pct),
+                )
             )
 
             fan_txt = (
                 f"{gpu.fan_rpm:.0f} RPM"
                 if gpu.fan_rpm is not None
-                else "N/A"
+                else tr("N/A")
             )
             if gpu.fan_pwm_pct is not None:
                 fan_txt += f" ({gpu.fan_pwm_pct:.0f}% PWM)"
             else:
-                fan_txt += " (PWM N/A)"
+                fan_txt += tr(" (PWM N/A)")
 
             self.lbl_temps_power.setText(
-                f"Темп.: GPU {fmt_temp(gpu.temp_c)} · VRAM {fmt_temp(gpu.vram_temp_c)} "
-                f"(ch max {fmt_temp(gpu.vram_ch_max_temp_c)}) · MCtrl {fmt_temp(gpu.mctrl_temp_c)} · "
-                f"PCIe {fmt_temp(gpu.pcie_temp_c)}\n"
-                f"Питание: Карта {fmt_watts(gpu.power_card_w)} (лимит {fmt_watts(gpu.power_max_w, 0)}) · "
-                f"Чип {fmt_watts(gpu.power_chip_w)} · Напр. {fmt_volts(gpu.voltage_v)} · Fan {fan_txt}"
+                tr(
+                    "Temp: GPU {0} · VRAM {1} (ch max {2}) · MCtrl {3} · PCIe {4}\nPower: Board {5} (limit {6}) · Chip {7} · Voltage {8} · Fan {9}",
+                    fmt_temp(gpu.temp_c),
+                    fmt_temp(gpu.vram_temp_c),
+                    fmt_temp(gpu.vram_ch_max_temp_c),
+                    fmt_temp(gpu.mctrl_temp_c),
+                    fmt_temp(gpu.pcie_temp_c),
+                    fmt_watts(gpu.power_card_w),
+                    fmt_watts(gpu.power_max_w, 0),
+                    fmt_watts(gpu.power_chip_w),
+                    fmt_volts(gpu.voltage_v),
+                    fan_txt,
+                )
             )
 
             gt0_txt = (
@@ -334,42 +366,49 @@ class GpuCard(CollapsibleCard):
             gt1_txt = (
                 f"{fmt_freq_mhz(gpu.gt1_clock_mhz)}/{fmt_freq_mhz(gpu.gt1_max_mhz)}"
                 if (gpu.gt1_clock_mhz is not None or gpu.gt1_max_mhz is not None)
-                else "N/A"
+                else tr("N/A")
             )
             pcie_cur = (
                 f"Gen{gpu.pcie_gen} x{gpu.pcie_lanes}"
                 if (gpu.pcie_gen and gpu.pcie_lanes)
-                else "N/A"
+                else tr("N/A")
             )
             pcie_max = (
                 f"Gen{gpu.max_pcie_gen} x{gpu.max_pcie_lanes}"
                 if (gpu.max_pcie_gen and gpu.max_pcie_lanes)
-                else "N/A"
+                else tr("N/A")
             )
-            thr = gpu.throttle_reasons or "N/A"
+            thr = telemetry_label(gpu.throttle_reasons)
             self.lbl_clocks_pcie.setText(
-                f"Частоты: GT0 {gt0_txt} · GT1(Media) {gt1_txt} · Mem {fmt_freq_mhz(gpu.mem_clock_mhz)}\n"
-                f"PCIe: {pcie_cur} (макс {pcie_max}) · Троттлинг: {thr}"
+                tr(
+                    "Clocks: GT0 {0} · GT1(Media) {1} · Mem {2}\nPCIe: {3} (max {4}) · Throttling: {5}",
+                    gt0_txt,
+                    gt1_txt,
+                    fmt_freq_mhz(gpu.mem_clock_mhz),
+                    pcie_cur,
+                    pcie_max,
+                    thr,
+                )
             )
 
             self.lbl_procs.setVisible(show_procs)
             if show_procs:
                 if gpu.processes:
-                    top_lines = ["Процессы GPU (топ-5):"]
+                    top_lines = [tr("Top 5 GPU processes:")]
                     for p in gpu.processes[:5]:
                         top_lines.append(
-                            f"  • {p.name} ({p.pid}) [{p.kind}]: "
+                            f"  • {p.name} ({p.pid}) [{telemetry_label(p.kind)}]: "
                             f"VRAM {fmt_bytes(p.vram_bytes, 0)} · GPU {fmt_pct(p.gpu_pct)}"
                         )
                     self.lbl_procs.setText("\n".join(top_lines))
                 else:
-                    self.lbl_procs.setText("Процессы GPU: нет активных клиентов")
+                    self.lbl_procs.setText(tr("GPU processes: no active clients"))
 
 
 class MemoryCard(CollapsibleCard):
     def __init__(self, expanded: bool = False, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__("memory", "Оперативная память и Swap / ZRAM", expanded=expanded, parent=parent)
-        self.lbl_main = QtWidgets.QLabel("Загрузка...")
+        super().__init__("memory", tr("Memory and swap / ZRAM"), expanded=expanded, parent=parent)
+        self.lbl_main = QtWidgets.QLabel(tr("Loading..."))
         self.lbl_main.setObjectName("val")
         self.lbl_main.setWordWrap(True)
 
@@ -394,13 +433,18 @@ class MemoryCard(CollapsibleCard):
     ) -> None:
         if mem.total_bytes and mem.used_bytes is not None:
             self.lbl_main.setText(
-                f"RAM: {fmt_bytes(mem.used_bytes)} / {fmt_bytes(mem.total_bytes)} "
-                f"({fmt_pct(mem.used_pct)})  ·  Доступно: {fmt_bytes(mem.available_bytes)}"
+                tr(
+                    "RAM: {0} / {1} ({2})  ·  Available: {3}",
+                    fmt_bytes(mem.used_bytes),
+                    fmt_bytes(mem.total_bytes),
+                    fmt_pct(mem.used_pct),
+                    fmt_bytes(mem.available_bytes),
+                )
             )
-            self.bar_ram.setValue(int(round(mem.used_pct or 0.0)))
+            _set_percent(self.bar_ram, mem.used_pct)
         else:
-            self.lbl_main.setText("RAM: N/A")
-            self.bar_ram.setValue(0)
+            self.lbl_main.setText(tr("RAM: N/A"))
+            self.bar_ram.reset()
 
         col = _bar_chunk_color(mem.used_pct, theme.ok_fg)
         self.bar_ram.setStyleSheet(
@@ -416,7 +460,7 @@ class MemoryCard(CollapsibleCard):
             swap_txt = (
                 f"{fmt_bytes(mem.swap_used_bytes)} / {fmt_bytes(mem.swap_total_bytes)}"
                 if mem.swap_total_bytes
-                else "Отключён / N/A"
+                else tr("Disabled / N/A")
             )
             if mem.zram_orig_bytes and mem.zram_orig_bytes > 0:
                 ratio = (
@@ -425,16 +469,25 @@ class MemoryCard(CollapsibleCard):
                     else 0.0
                 )
                 zram_txt = (
-                    f"ZRAM: сжато {fmt_bytes(mem.zram_compr_bytes)} из {fmt_bytes(mem.zram_orig_bytes)} "
-                    f"({ratio:.2f}x), занято в RAM: {fmt_bytes(mem.zram_mem_used_bytes)} "
-                    f"(уже учтено в использованной RAM)"
+                    tr(
+                        "ZRAM: compressed {0} from {1} ({2:.2f}x), RAM used: {3} (included in RAM usage)",
+                        fmt_bytes(mem.zram_compr_bytes),
+                        fmt_bytes(mem.zram_orig_bytes),
+                        ratio,
+                        fmt_bytes(mem.zram_mem_used_bytes),
+                    )
                 )
             else:
-                zram_txt = "ZRAM: N/A / не используется"
+                zram_txt = tr("ZRAM: N/A / unused")
 
             self.lbl_extra.setText(
-                f"Swap: {swap_txt}  |  Кэш: {fmt_bytes(mem.cached_bytes)}  |  "
-                f"Буферы: {fmt_bytes(mem.buffers_bytes)}\n{zram_txt}"
+                tr(
+                    "Swap: {0}  |  Cache: {1}  |  Buffers: {2}\n{3}",
+                    swap_txt,
+                    fmt_bytes(mem.cached_bytes),
+                    fmt_bytes(mem.buffers_bytes),
+                    zram_txt,
+                )
             )
 
 
@@ -445,11 +498,11 @@ class DisksCard(CollapsibleCard):
         expanded: bool = False,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
-        super().__init__("disks", "Накопители", expanded=expanded, parent=parent)
+        super().__init__("disks", tr("Drives"), expanded=expanded, parent=parent)
         self._on_smart_request = on_smart_request
         self._rows: dict[str, dict[str, object]] = {}
 
-        self.lbl_empty = QtWidgets.QLabel("Поиск накопителей...")
+        self.lbl_empty = QtWidgets.QLabel(tr("Loading..."))
         self.lbl_empty.setObjectName("dim")
         self.body_layout.addWidget(self.lbl_empty)
 
@@ -495,6 +548,7 @@ class DisksCard(CollapsibleCard):
         }
 
     def update_data(self, disks: list[DiskSnapshot], theme: PaletteTheme) -> None:
+        self.lbl_empty.setText(tr("No drives detected"))
         self.lbl_empty.setVisible(len(disks) == 0)
         present_ids = {d.disk_id for d in disks}
 
@@ -521,59 +575,72 @@ class DisksCard(CollapsibleCard):
             lbl_stats = row["lbl_stats"]
             lbl_extra = row["lbl_extra"]
 
-            sys_tag = " · Системный" if disk.is_system else ""
-            cap = fmt_bytes(disk.capacity_bytes, 0) if disk.capacity_bytes else "N/A"
-            lbl_name.setText(f"{disk.model} ({disk.disk_id} · {disk.kind} · {cap}{sys_tag})")  # type: ignore[attr-defined]
+            sys_tag = tr(" · System") if disk.is_system else ""
+            cap = fmt_bytes(disk.capacity_bytes, 0) if disk.capacity_bytes else tr("N/A")
+            model = tr("Unknown Disk") if disk.model == "Unknown Disk" else disk.model
+            lbl_name.setText(f"{model} ({disk.disk_id} · {telemetry_label(disk.kind)} · {cap}{sys_tag})")  # type: ignore[attr-defined]
             btn_smart.setVisible(show_details and disk.smart_interface is not None)  # type: ignore[attr-defined]
 
             busy = disk.busy_pct
-            bar.setValue(int(round(busy)) if busy is not None else 0)  # type: ignore[attr-defined]
+            _set_percent(bar, busy)  # type: ignore[attr-defined]
             col = _bar_chunk_color(busy, theme.accent)
             bar.setStyleSheet(  # type: ignore[attr-defined]
                 f"QProgressBar::chunk {{ background-color: {col}; border-radius: 4px; }}"
             )
 
             lbl_stats.setText(  # type: ignore[attr-defined]
-                f"Темп: {fmt_temp(disk.temp_c)}  |  Активность: {fmt_pct(busy)}  |  "
-                f"R: {fmt_rate(disk.rx_bytes_ps)} · W: {fmt_rate(disk.tx_bytes_ps)}"
+                tr(
+                    "Temp: {0}  |  Busy: {1}  |  R: {2} · W: {3}",
+                    fmt_temp(disk.temp_c),
+                    fmt_pct(busy),
+                    fmt_rate(disk.rx_bytes_ps),
+                    fmt_rate(disk.tx_bytes_ps),
+                )
             )
 
             lbl_extra.setVisible(show_details)  # type: ignore[attr-defined]
             if show_details:
                 parts = []
                 if disk.response_time_ms is not None:
-                    parts.append(f"Отклик: {disk.response_time_ms:.1f} ms")
+                    parts.append(tr("Response time: {0:.1f} ms", disk.response_time_ms))
                 if disk.extra_temps_c:
                     parts.append(
-                        "Датчики: " + ", ".join(f"{k} {v:.0f}°C" for k, v in disk.extra_temps_c.items())
+                        tr("Sensors: ") + ", ".join(f"{k} {v:.0f}°C" for k, v in disk.extra_temps_c.items())
                     )
                 if disk.rotation_rate:
                     parts.append(f"{disk.rotation_rate} RPM")
                 if disk.is_rotational:
-                    parts.append("HDD (без принудительного пробуждения)")
-                lbl_extra.setText(" · ".join(parts) if parts else f"SMART: {disk.smart_interface or 'N/A'}")  # type: ignore[attr-defined]
+                    parts.append(tr("HDD (no forced wake-up)"))
+                lbl_extra.setText(" · ".join(parts) if parts else f"SMART: {disk.smart_interface or tr('N/A')}")  # type: ignore[attr-defined]
 
 
 def format_smart_dialog_text(smart: DiskSmartSnapshot) -> str:
     lines = [
-        f"Накопитель: {smart.disk_id} ({smart.interface})",
-        f"Статус SMART: {smart.test_result or 'N/A'}",
-        f"Время работы: {smart.powered_on_hours:.0f} ч" if smart.powered_on_hours is not None else "Время работы: N/A",
+        tr("Drive: {0} ({1})", smart.disk_id, smart.interface),
+        tr("Last SMART self-test: {0}", telemetry_label(smart.test_result)),
+        tr("Power-on time: {0:.0f} h", smart.powered_on_hours) if smart.powered_on_hours is not None else tr("Power-on time: N/A"),
     ]
     if smart.interface == "NVMe":
         lines.extend(
             [
-                f"Износ (Percentage Used): {smart.percent_used}%" if smart.percent_used is not None else "Износ: N/A",
-                f"Резерв (Available Spare): {smart.avail_spare}%" if smart.avail_spare is not None else "Резерв: N/A",
-                f"Ошибки носителя: {smart.media_errors}" if smart.media_errors is not None else "Ошибки носителя: N/A",
-                f"Небезопасные выключения: {smart.unsafe_shutdowns}" if smart.unsafe_shutdowns is not None else "",
-                f"Циклы питания: {smart.power_cycles}" if smart.power_cycles is not None else "",
-                f"Всего прочитано: {fmt_bytes(smart.total_read_bytes)}" if smart.total_read_bytes is not None else "",
-                f"Всего записано: {fmt_bytes(smart.total_written_bytes)}" if smart.total_written_bytes is not None else "",
+                tr("Percentage used: {0}%", smart.percent_used) if smart.percent_used is not None else tr("Wear: N/A"),
+                tr("Available spare: {0}%", smart.avail_spare) if smart.avail_spare is not None else tr("Available spare: N/A"),
+                tr("Media errors: {0}", smart.media_errors) if smart.media_errors is not None else tr("Media errors: N/A"),
+                tr("Unsafe shutdowns: {0}", smart.unsafe_shutdowns) if smart.unsafe_shutdowns is not None else "",
+                tr("Power cycles: {0}", smart.power_cycles) if smart.power_cycles is not None else "",
+                tr("Total read: {0}", fmt_bytes(smart.total_read_bytes)) if smart.total_read_bytes is not None else "",
+                tr("Total written: {0}", fmt_bytes(smart.total_written_bytes)) if smart.total_written_bytes is not None else "",
             ]
         )
     elif smart.ata_attributes:
-        lines.append("\nОсновные ATA-атрибуты (ID | Имя | Val/Worst/Thresh | Raw):")
-        for aid, name, val, worst, thresh, raw in smart.ata_attributes[:20]:
-            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  raw={raw}")
+        lines.append(tr("\nKey ATA attributes (ID | Name | Val/Worst/Thresh | Interpreted):"))
+        for aid, name, val, worst, thresh, pretty, unit in smart.ata_attributes[:20]:
+            # UDisks pretty_unit 0 means the interpreted value must be ignored.
+            value = {
+                1: str(pretty),
+                2: f"{pretty}{tr(' ms')}",
+                3: tr("{0} sectors", pretty),
+                4: f"{pretty} mK",
+            }.get(unit, tr("N/A"))
+            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  {value}")
     return "\n".join(line for line in lines if line != "")

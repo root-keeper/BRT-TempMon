@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tempmon.i18n import tr
 from tempmon.models import SystemSnapshot, fmt_bytes, fmt_freq_mhz, fmt_pct, fmt_temp, fmt_watts
 from tempmon.qt_compat import QtCore, QtGui
 
@@ -91,7 +92,7 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
         vram_part = (
             f"VRAM {fmt_bytes(g.vram_used_bytes, 1)}/{fmt_bytes(g.vram_total_bytes, 1)}"
             if g.vram_total_bytes
-            else "VRAM N/A"
+            else tr("VRAM N/A")
         )
         gpu_line = " | ".join(
             [
@@ -102,7 +103,7 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
             ]
         )
     else:
-        gpu_line = "N/A"
+        gpu_line = tr("N/A")
 
     mem = snap.memory
     if mem.total_bytes and mem.used_bytes is not None:
@@ -111,7 +112,7 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
             f"({fmt_pct(mem.used_pct)})"
         )
     else:
-        ram_line = "N/A"
+        ram_line = tr("N/A")
 
     if snap.disks:
         temp_disks = [d for d in snap.disks if d.temp_c is not None]
@@ -119,8 +120,8 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
             hottest = max(temp_disks, key=lambda d: d.temp_c or -999.0)
             disk_line = f"{hottest.disk_id}: {fmt_temp(hottest.temp_c)}"
         else:
-            disk_line = f"{snap.disks[0].disk_id}: N/A"
+            disk_line = tr("{0}: N/A", snap.disks[0].disk_id)
     else:
-        disk_line = "N/A"
+        disk_line = tr("N/A")
 
     return cpu_line, gpu_line, ram_line, disk_line

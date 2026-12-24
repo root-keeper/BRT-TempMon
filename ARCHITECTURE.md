@@ -23,13 +23,13 @@ REQ0/REP0 IPC socket using binary Protobuf (`proto2`).
 |  - Reduced work while minimized to tray                               |
 +-------------------+----------------------------------+----------------+
                     | NNG REQ0/REP0 + Protobuf         | Metrics missing
-                    | (ctypes -> libnng.so.1)          | from Magpie
+                    | (ctypes -> libnng 1/2 )          | from Magpie
 +-------------------v----------------+   +-------------v----------------+
 |  tempmon-magpie (child process)    |   | Supplemental collectors      |
 |  - Upstream gng/*.proto schemas    |   | - CpuExtraCollector          |
 |  - `--minimal-warmup` flag         |   | - GpuExtraCollector (Xe)     |
 |  - Socket: $XDG_RUNTIME_DIR/       |   | - DiskExtraCollector         |
-|    tempmon-magpie-<pid>-<rand>.ipc |   |   (never wakes sleeping HDDs) |
+|    tempmon-magpie-<pid>-<rand>.ipc |   |   (no background SMART calls) |
 +------------------------------------+   +------------------------------+
 ```
 
@@ -70,9 +70,9 @@ REQ0/REP0 IPC socket using binary Protobuf (`proto2`).
 - Original `.proto` schemas from `third_party/magpie/src/types/src/*.proto`
   (`syntax = "proto2"`) are compiled by `scripts/gen_proto.sh` (`protoc`) into
   `tempmon/proto/*_pb2.py` without modifying message definitions.
-- Transport: system `libnng.so.1` through a small `ctypes` wrapper
+- Transport: system `libnng.so.1` or `libnng.so.2` through a small `ctypes` wrapper
   (`tempmon/nng_ipc.py`: `nng_req0_open`, `nng_socket_set_ms`, `nng_dial`,
-  `nng_send`, `nng_recv(..., NNG_FLAG_ALLOC)`, `nng_free`, `nng_close`).
+  `nng_send`, `nng_recvmsg`, `nng_msg_free`, socket close).
 - Every `optional` `proto2` field is checked with `.HasField(...)` so missing
   sensors are shown as `None` (`N/A`) instead of `0`.
 
@@ -96,7 +96,7 @@ read **only** fields that are absent from Magpie:
      frequencies and C-states, throttle flags, and `pwm1`.
 3. `DiskExtraCollector` — only passive sysfs properties (`queue/rotational` and
    additional NVMe `hwmon` temperature sensors as a fallback). It never invokes
-   `smartctl` and never wakes sleeping HDDs.
+   `smartctl` and no background SMART calls.
 
 ## 5. Relocatability
 
@@ -106,7 +106,15 @@ and `launch_linux.sh`) are resolved relative to `Path(__file__).resolve()` or
 or fixed `card0`/`hwmon3` identifiers in the code. Moving the project directory
 does not require code changes.
 
-## 6. Windows implementation (experimental)
+## 6. Linux localization
+
+The GUI resolves the saved language against QLocale at startup and when applying
+settings. English strings in `tempmon/i18n.py` serve as keys for Russian translations.
+The GUI reuses the latest valid snapshot to refresh cards and the tray without
+restarting the worker or triggering new alerts. Run `python3 -m unittest discover -s tests`
+to check message coverage and placeholder consistency.
+
+## 7. Windows implementation (experimental, 2.0.0)
 
 The Windows implementation is independent of the Linux telemetry stack:
 
