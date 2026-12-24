@@ -290,3 +290,21 @@ class LinuxTests(unittest.TestCase):
             factory.return_value.stop.assert_called_once()
             win.deleteLater()
             self.app.processEvents()
+
+    def test_autostart(self):
+        from tempmon.ui.main_window import autostart_desktop_path
+
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        target = autostart_desktop_path()
+        for root, command in [
+            ("/usr/lib/tempmon", "/usr/bin/tempmon"),
+            ("/path with spaces", '/bin/bash "/path with spaces/launch_linux.sh"'),
+        ]:
+            with patch("tempmon.ui.main_window.app_root_dir", return_value=Path(root)):
+                win._set_autostart(True)
+                self.assertIn(f"Exec={command} --minimized", target.read_text())
+                win._set_autostart(False)
+                self.assertFalse(target.exists())

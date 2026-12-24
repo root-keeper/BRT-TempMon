@@ -20,8 +20,7 @@ for arg in "$@"; do
     esac
 done
 
-pkill -f "tempmon_linux.py" 2>/dev/null || true
-pkill -f "tempmon-magpie" 2>/dev/null || true
+message "Close your source copy of TempMon if it is running." "Закройте TempMon, запущенный из исходников, если он работает."
 
 rm -f "$APP_DIR/tempmon.desktop" \
       "$AUTOSTART_DIR/tempmon.desktop" \

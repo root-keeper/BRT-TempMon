@@ -101,6 +101,7 @@ _RU = {
     "Start at login (KDE Plasma)": "Автозапуск при входе в KDE Plasma",
     "VRAM N/A": "VRAM н/д",
     "{0}: N/A": "{0}: н/д",
+    "Could not update the autostart entry at {0}.": "Не удалось изменить файл автозапуска {0}.",
     "Language:": "Язык:",
     "System default": "Как в системе",
     "Cancel": "Отмена",

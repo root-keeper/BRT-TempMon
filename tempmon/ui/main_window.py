@@ -387,16 +387,21 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         try:
             if enabled:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                launcher = app_root_dir() / "launch_linux.sh"
-                icon_path = app_root_dir() / "assets" / "tempmon.svg"
-                icon_val = str(icon_path) if icon_path.is_file() else "utilities-system-monitor"
+                root = app_root_dir()
+                if root == Path("/usr/lib/tempmon"):
+                    command = "/usr/bin/tempmon"
+                    icon_val = "tempmon"
+                else:
+                    launcher = root / "launch_linux.sh"
+                    command = f'/bin/bash "{launcher}"'
+                    icon_val = str(root / "assets" / "tempmon.svg")
                 target.write_text(
                     "[Desktop Entry]\n"
                     "Type=Application\n"
                     "Name=BRT™ TempMon\n"
                     "Comment=Lightweight Magpie-based System Monitor\n"
                     "Comment[ru]=Мониторинг оборудования на базе Magpie\n"
-                    f'Exec=/bin/bash "{launcher}" --minimized\n'
+                    f'Exec={command} --minimized\n'
                     f"Icon={icon_val}\n"
                     "Terminal=false\n"
                     "Categories=System;Monitor;\n"
@@ -406,7 +411,9 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             elif target.exists():
                 target.unlink()
         except OSError:
-            pass
+            QtWidgets.QMessageBox.warning(
+                self, tr("Settings"), tr("Could not update the autostart entry at {0}.", target)
+            )
 
     def _retranslate(self) -> None:
         set_language(self.settings.language, QtCore.QLocale.system().name())
