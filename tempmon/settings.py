@@ -40,6 +40,8 @@ class TempMonSettings:
         }
     )
 
+    language: str = "system"
+
     @classmethod
     def load(cls, path: Path | None = None) -> "TempMonSettings":
         target = path or config_file_path()
@@ -72,6 +74,8 @@ class TempMonSettings:
         data["history_length"] = max(20, min(300, int(data["history_length"])))
         if data["theme_mode"] not in ("auto", "dark", "light"):
             data["theme_mode"] = "auto"
+        if data["language"] not in ("system", "en", "ru"):
+            data["language"] = "system"
         return cls(**data)
 
     def save(self, path: Path | None = None) -> None:

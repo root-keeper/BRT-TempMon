@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+message() {
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-C}}}" in
+        ru|ru_*|ru.*|ru-*) printf '%s\n' "$2" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
 DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
@@ -14,7 +21,7 @@ for arg in "$@"; do
 done
 
 if [[ ! -x "$DIR/bin/tempmon-magpie" ]]; then
-    echo "Ошибка: бинарник $DIR/bin/tempmon-magpie не найден. Запустите $DIR/scripts/build_magpie.sh" >&2
+    message "Error: $DIR/bin/tempmon-magpie not found. Run $DIR/scripts/build_magpie.sh" "Ошибка: бинарник $DIR/bin/tempmon-magpie не найден. Запустите $DIR/scripts/build_magpie.sh" >&2
     exit 1
 fi
 
@@ -28,7 +35,8 @@ cat > "$APP_DIR/tempmon.desktop" <<EOF
 Type=Application
 Version=1.0
 Name=BRT™ TempMon
-Comment=Мониторинг CPU / GPU / RAM / дисков на базе Magpie
+Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Comment[ru]=Мониторинг оборудования и температуры на базе Magpie
 Exec=/bin/bash "$DIR/launch_linux.sh"
 Icon=tempmon
 Terminal=false
@@ -43,7 +51,8 @@ if [[ "$WITH_AUTOSTART" -eq 1 ]]; then
 Type=Application
 Version=1.0
 Name=BRT™ TempMon
-Comment=Мониторинг CPU / GPU / RAM / дисков на базе Magpie
+Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Comment[ru]=Мониторинг оборудования и температуры на базе Magpie
 Exec=/bin/bash "$DIR/launch_linux.sh" --minimized
 Icon=tempmon
 Terminal=false
@@ -54,9 +63,9 @@ fi
 
 update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 
-echo "BRT™ TempMon установлен:"
-echo "  - Меню приложений: $APP_DIR/tempmon.desktop"
-echo "  - Иконка:          $ICON_DIR/tempmon.svg"
+message "BRT™ TempMon installed:" "BRT™ TempMon установлен:"
+message "  - Applications menu: $APP_DIR/tempmon.desktop" "  - Меню приложений: $APP_DIR/tempmon.desktop"
+message "  - Icon: $ICON_DIR/tempmon.svg" "  - Иконка:          $ICON_DIR/tempmon.svg"
 if [[ "$WITH_AUTOSTART" -eq 1 ]]; then
-    echo "  - Автозапуск:      $AUTOSTART_DIR/tempmon.desktop"
+    message "  - Autostart: $AUTOSTART_DIR/tempmon.desktop" "  - Автозапуск:      $AUTOSTART_DIR/tempmon.desktop"
 fi

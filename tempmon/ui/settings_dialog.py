@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tempmon.i18n import tr
 from tempmon.qt_compat import QtWidgets
 from tempmon.settings import TempMonSettings
 from tempmon import __app_name__
@@ -17,7 +18,7 @@ class SettingsDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Настройки {__app_name__}")
+        self.setWindowTitle(tr("{0} settings", __app_name__))
         self.setMinimumWidth(360)
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -26,58 +27,65 @@ class SettingsDialog(QtWidgets.QDialog):
         form = QtWidgets.QFormLayout()
         form.setSpacing(8)
 
+        self.cmb_language = QtWidgets.QComboBox()
+        self.cmb_language.addItem(tr("System default"), "system")
+        self.cmb_language.addItem("English", "en")
+        self.cmb_language.addItem("Русский", "ru")
+        self.cmb_language.setCurrentIndex(self.cmb_language.findData(settings.language))
+        form.addRow(tr("Language:"), self.cmb_language)
+
         self.spin_interval = QtWidgets.QSpinBox()
         self.spin_interval.setRange(500, 10000)
         self.spin_interval.setSingleStep(500)
-        self.spin_interval.setSuffix(" мс")
+        self.spin_interval.setSuffix(tr(" ms"))
         self.spin_interval.setValue(settings.update_interval_ms)
-        form.addRow("Интервал опроса:", self.spin_interval)
+        form.addRow(tr("Polling interval:"), self.spin_interval)
 
         self.cmb_theme = QtWidgets.QComboBox()
-        self.cmb_theme.addItem("Авто (тема KDE)", "auto")
-        self.cmb_theme.addItem("Тёмная", "dark")
-        self.cmb_theme.addItem("Светлая", "light")
+        self.cmb_theme.addItem(tr("Auto (KDE theme)"), "auto")
+        self.cmb_theme.addItem(tr("Dark"), "dark")
+        self.cmb_theme.addItem(tr("Light"), "light")
         idx = self.cmb_theme.findData(settings.theme_mode)
         self.cmb_theme.setCurrentIndex(max(0, idx))
-        form.addRow("Тема оформления:", self.cmb_theme)
+        form.addRow(tr("Theme:"), self.cmb_theme)
 
         self.spin_cpu_crit = QtWidgets.QSpinBox()
         self.spin_cpu_crit.setRange(50, 110)
         self.spin_cpu_crit.setSuffix(" °C")
         self.spin_cpu_crit.setValue(int(settings.cpu_crit_temp))
-        form.addRow("Порог тревоги CPU:", self.spin_cpu_crit)
+        form.addRow(tr("CPU alert threshold:"), self.spin_cpu_crit)
 
         self.spin_gpu_crit = QtWidgets.QSpinBox()
         self.spin_gpu_crit.setRange(50, 115)
         self.spin_gpu_crit.setSuffix(" °C")
         self.spin_gpu_crit.setValue(int(settings.gpu_crit_temp))
-        form.addRow("Порог тревоги GPU:", self.spin_gpu_crit)
+        form.addRow(tr("GPU alert threshold:"), self.spin_gpu_crit)
 
         self.spin_ram_crit = QtWidgets.QSpinBox()
         self.spin_ram_crit.setRange(50, 99)
         self.spin_ram_crit.setSuffix(" %")
         self.spin_ram_crit.setValue(int(settings.ram_crit_pct))
-        form.addRow("Порог тревоги RAM:", self.spin_ram_crit)
+        form.addRow(tr("RAM alert threshold:"), self.spin_ram_crit)
 
         lay.addLayout(form)
 
-        self.chk_cpu = QtWidgets.QCheckBox("Показывать секцию CPU")
+        self.chk_cpu = QtWidgets.QCheckBox(tr("Show CPU"))
         self.chk_cpu.setChecked(settings.show_cpu)
-        self.chk_gpu = QtWidgets.QCheckBox("Показывать секцию GPU")
+        self.chk_gpu = QtWidgets.QCheckBox(tr("Show GPU"))
         self.chk_gpu.setChecked(settings.show_gpu)
-        self.chk_mem = QtWidgets.QCheckBox("Показывать секцию памяти / ZRAM")
+        self.chk_mem = QtWidgets.QCheckBox(tr("Show memory / ZRAM"))
         self.chk_mem.setChecked(settings.show_memory)
-        self.chk_disks = QtWidgets.QCheckBox("Показывать секцию накопителей")
+        self.chk_disks = QtWidgets.QCheckBox(tr("Show drives"))
         self.chk_disks.setChecked(settings.show_disks)
-        self.chk_spark = QtWidgets.QCheckBox("Мини-графики истории (sparklines)")
+        self.chk_spark = QtWidgets.QCheckBox(tr("Show sparklines"))
         self.chk_spark.setChecked(settings.show_sparklines)
-        self.chk_gpu_procs = QtWidgets.QCheckBox("Показывать процессы GPU (в деталях)")
+        self.chk_gpu_procs = QtWidgets.QCheckBox(tr("Show GPU processes in details"))
         self.chk_gpu_procs.setChecked(settings.show_gpu_processes)
-        self.chk_alerts = QtWidgets.QCheckBox("Уведомления о перегреве / заполнении RAM")
+        self.chk_alerts = QtWidgets.QCheckBox(tr("Temperature and memory alerts"))
         self.chk_alerts.setChecked(settings.alerts_enabled)
-        self.chk_close_tray = QtWidgets.QCheckBox("Сворачивать в трей при закрытии окна")
+        self.chk_close_tray = QtWidgets.QCheckBox(tr("Minimize to tray on close"))
         self.chk_close_tray.setChecked(settings.close_to_tray)
-        self.chk_autostart = QtWidgets.QCheckBox("Автозапуск при входе в KDE Plasma")
+        self.chk_autostart = QtWidgets.QCheckBox(tr("Start at login (KDE Plasma)"))
         self.chk_autostart.setChecked(autostart_enabled)
 
         for w in (
@@ -97,11 +105,13 @@ class SettingsDialog(QtWidgets.QDialog):
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
         )
+        btns.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancel"))
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
 
     def apply_to(self, settings: TempMonSettings) -> bool:
+        settings.language = self.cmb_language.currentData()
         settings.update_interval_ms = self.spin_interval.value()
         settings.theme_mode = str(self.cmb_theme.currentData())
         settings.cpu_crit_temp = float(self.spin_cpu_crit.value())

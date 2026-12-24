@@ -4,28 +4,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tempmon.i18n import tr
+
 
 def fmt_temp(val: float | None, decimals: int = 0) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     return f"{val:.{decimals}f}°C"
 
 
 def fmt_pct(val: float | None, decimals: int = 0) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     return f"{val:.{decimals}f}%"
 
 
 def fmt_watts(val: float | None, decimals: int = 1) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     return f"{val:.{decimals}f} W"
 
 
 def fmt_freq_mhz(val: float | None, as_ghz: bool = False) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     if as_ghz:
         return f"{val / 1000.0:.2f} GHz"
     return f"{val:.0f} MHz"
@@ -33,13 +35,13 @@ def fmt_freq_mhz(val: float | None, as_ghz: bool = False) -> str:
 
 def fmt_volts(val: float | None) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     return f"{val:.3f} V"
 
 
 def fmt_bytes(val: int | float | None, precision: int = 2) -> str:
     if val is None:
-        return "N/A"
+        return tr("N/A")
     num = float(val)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if abs(num) < 1024.0 or unit == "TiB":
@@ -52,7 +54,7 @@ def fmt_bytes(val: int | float | None, precision: int = 2) -> str:
 
 def fmt_rate(bytes_per_sec: float | int | None) -> str:
     if bytes_per_sec is None:
-        return "N/A"
+        return tr("N/A")
     num = float(bytes_per_sec)
     for unit in ("B/s", "KiB/s", "MiB/s", "GiB/s"):
         if num < 1024.0 or unit == "GiB/s":

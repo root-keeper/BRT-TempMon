@@ -203,12 +203,12 @@ class TelemetryWorker(QtCore.QObject):
     @Slot(str)
     def fetch_disk_smart(self, disk_id: str) -> None:
         if self._stopped or self._client is None:
-            self.smart_ready.emit(disk_id, None, "Magpie недоступен")
+            self.smart_ready.emit(disk_id, None, "unavailable")
             return
         try:
             raw = self._client.get_disk_smart(disk_id)
             if raw is None:
-                self.smart_ready.emit(disk_id, None, "SMART-данные недоступны для этого диска")
+                self.smart_ready.emit(disk_id, None, "no_data")
                 return
             iface = "NVMe" if raw.WhichOneof("data") == "nvme" else "ATA"
             test_res = (
@@ -244,7 +244,8 @@ class TelemetryWorker(QtCore.QObject):
                     )
             self.smart_ready.emit(disk_id, snap, "")
         except Exception as exc:
-            self.smart_ready.emit(disk_id, None, str(exc))
+            log.warning("SMART request failed: %s", exc)
+            self.smart_ready.emit(disk_id, None, "read_error")
 
     def _get_proc_name(self, pid: int, now: float) -> str:
         cached = self._proc_name_cache.get(pid)
@@ -276,7 +277,7 @@ class TelemetryWorker(QtCore.QObject):
                     gpus=[],
                     memory=MemorySnapshot(),
                     disks=[],
-                    magpie_error=str(exc),
+                    magpie_error="missing" if isinstance(exc, FileNotFoundError) else str(exc),
                 )
                 self.snapshot_ready.emit(snap)
                 return
@@ -295,6 +296,7 @@ class TelemetryWorker(QtCore.QObject):
                 self._cached_fans = self._client.get_fans()
                 self._last_slow_ts = now
         except MagpieError as exc:
+            log.debug("Magpie telemetry failed: %s", exc)
             magpie_error = str(exc)
             snap = SystemSnapshot(
                 timestamp=now,

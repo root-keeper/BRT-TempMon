@@ -60,7 +60,8 @@ cat > "$STAGE/usr/share/applications/tempmon.desktop" <<'EOF'
 Type=Application
 Version=1.0
 Name=BRT™ TempMon
-Comment=Lightweight hardware & temperature monitor (Magpie backend)
+Comment=Lightweight hardware and temperature monitor (Magpie backend)
+Comment[ru]=Мониторинг оборудования и температуры на базе Magpie
 Exec=/usr/bin/tempmon
 Icon=tempmon
 Terminal=false
