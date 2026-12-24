@@ -1,7 +1,8 @@
-"""Minimal ctypes wrapper for system libnng (NNG REQ0 socket over IPC)."""
+"""Minimal ctypes wrapper for system libnng 1.x/2.x (NNG REQ0 socket over IPC)."""
 
 from __future__ import annotations
 
+import atexit
 import ctypes
 import ctypes.util
 
@@ -12,7 +13,6 @@ class NngSocket(ctypes.Structure):
     _fields_ = [("id", ctypes.c_uint32)]
 
 
-NNG_FLAG_ALLOC = 1
 NNG_OPT_RECVTIMEO = b"recv-timeout"
 NNG_OPT_SENDTIMEO = b"send-timeout"
 
@@ -28,6 +28,7 @@ class NngError(RuntimeError):
 
 def _load_libnng() -> ctypes.CDLL:
     candidates = [
+        "libnng.so.2",
         "libnng.so.1",
         ctypes.util.find_library("nng"),
         "libnng.so",
@@ -40,7 +41,7 @@ def _load_libnng() -> ctypes.CDLL:
             return lib
         except OSError:
             continue
-    raise OSError("Unable to load libnng.so.1 (install package `libnng1`)")
+    raise OSError("Unable to load libnng.so.2 or libnng.so.1")
 
 
 class _LibNng:
@@ -56,7 +57,7 @@ class _LibNng:
         self.nng_req0_open.argtypes = [ctypes.POINTER(NngSocket)]
         self.nng_req0_open.restype = ctypes.c_int
 
-        self.nng_close = lib.nng_close
+        self.nng_close = getattr(lib, "nng_socket_close", None) or lib.nng_close
         self.nng_close.argtypes = [NngSocket]
         self.nng_close.restype = ctypes.c_int
 
@@ -74,18 +75,29 @@ class _LibNng:
         self.nng_send.argtypes = [NngSocket, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
         self.nng_send.restype = ctypes.c_int
 
-        self.nng_recv = lib.nng_recv
-        self.nng_recv.argtypes = [
-            NngSocket,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.POINTER(ctypes.c_size_t),
-            ctypes.c_int,
-        ]
-        self.nng_recv.restype = ctypes.c_int
+        # NNG 2 removed NNG_FLAG_ALLOC. Message ownership is explicit on both ABIs.
+        self.nng_recvmsg = lib.nng_recvmsg
+        self.nng_recvmsg.argtypes = [NngSocket, ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+        self.nng_recvmsg.restype = ctypes.c_int
+        self.nng_msg_body = lib.nng_msg_body
+        self.nng_msg_body.argtypes = [ctypes.c_void_p]
+        self.nng_msg_body.restype = ctypes.c_void_p
+        self.nng_msg_len = lib.nng_msg_len
+        self.nng_msg_len.argtypes = [ctypes.c_void_p]
+        self.nng_msg_len.restype = ctypes.c_size_t
+        self.nng_msg_free = lib.nng_msg_free
+        self.nng_msg_free.argtypes = [ctypes.c_void_p]
+        self.nng_msg_free.restype = None
 
-        self.nng_free = lib.nng_free
-        self.nng_free.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        self.nng_free.restype = None
+        if hasattr(lib, "nng_init"):
+            lib.nng_init.argtypes = [ctypes.c_void_p]
+            lib.nng_init.restype = ctypes.c_int
+            lib.nng_fini.argtypes = []
+            lib.nng_fini.restype = None
+            rc = lib.nng_init(None)
+            if rc:
+                raise NngError("nng_init", rc, self.strerror(rc))
+            atexit.register(lib.nng_fini)
 
     def strerror(self, code: int) -> str:
         raw = self.nng_strerror(code)
@@ -140,24 +152,15 @@ class NngReqSocket:
         if rc != 0:
             raise NngError("nng_send", rc, nng.strerror(rc))
 
-        rx_ptr = ctypes.c_void_p()
-        rx_len = ctypes.c_size_t(0)
-        rc = nng.nng_recv(
-            self._sock,
-            ctypes.byref(rx_ptr),
-            ctypes.byref(rx_len),
-            NNG_FLAG_ALLOC,
-        )
+        msg = ctypes.c_void_p()
+        rc = nng.nng_recvmsg(self._sock, ctypes.byref(msg), 0)
         if rc != 0:
-            raise NngError("nng_recv", rc, nng.strerror(rc))
-
+            raise NngError("nng_recvmsg", rc, nng.strerror(rc))
         try:
-            if not rx_ptr.value or rx_len.value == 0:
-                return b""
-            return ctypes.string_at(rx_ptr.value, rx_len.value)
+            size = nng.nng_msg_len(msg)
+            return ctypes.string_at(nng.nng_msg_body(msg), size) if size else b""
         finally:
-            if rx_ptr.value:
-                nng.nng_free(rx_ptr, rx_len)
+            nng.nng_msg_free(msg)
 
     def close(self) -> None:
         if not self._closed and self._sock.id != 0:
