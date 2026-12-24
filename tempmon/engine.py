@@ -150,7 +150,8 @@ class TelemetryWorker(QtCore.QObject):
         self._interval_ms = max(500, interval_ms)
         self._slow_interval_ms = max(2000, slow_interval_ms)
         self._window_visible = True
-        self._gpu_details_expanded = True
+        self._gpu_details: dict[str, bool] = {}
+        self._default_gpu_details = True
         self._show_gpu_processes = False
 
         self._client: MagpieClient | None = None
@@ -159,8 +160,8 @@ class TelemetryWorker(QtCore.QObject):
         self._disk_extra = DiskExtraCollector()
         self._gpu_hwmon_cache: dict[str, int | None] = {}
         self._proc_name_cache: dict[int, tuple[float, str]] = {}
-        self._last_slow_ts = 0.0
-        self._cached_fans: list = []
+        self._last_fan_attempt: float | None = None
+        self._cached_fans: list | None = None
         self._timer: QtCore.QTimer | None = None
         self._stopped = False
 
@@ -203,15 +204,17 @@ class TelemetryWorker(QtCore.QObject):
         if self._timer is not None:
             self._timer.setInterval(self._interval_ms)
 
-    @Slot(bool, bool, bool)
+    @Slot(bool, object, bool, bool)
     def set_view_flags(
         self,
         window_visible: bool,
-        gpu_details_expanded: bool,
+        gpu_details: dict[str, bool],
+        default_gpu_details: bool,
         show_gpu_processes: bool,
     ) -> None:
         self._window_visible = window_visible
-        self._gpu_details_expanded = gpu_details_expanded
+        self._gpu_details = dict(gpu_details)
+        self._default_gpu_details = default_gpu_details
         self._show_gpu_processes = show_gpu_processes
 
     @Slot(str)
@@ -297,8 +300,6 @@ class TelemetryWorker(QtCore.QObject):
                 return
 
         include_cpu_details = self._window_visible
-        include_gpu_details = self._window_visible
-        do_slow = (now - self._last_slow_ts) * 1000.0 >= self._slow_interval_ms
 
         magpie_error: str | None = None
         try:
@@ -306,10 +307,8 @@ class TelemetryWorker(QtCore.QObject):
             m_gpus = self._client.get_gpus()
             m_mem = self._client.get_memory()
             m_disks = self._client.get_disks()
-            if self._window_visible and (do_slow or not self._cached_fans):
-                self._cached_fans = self._client.get_fans()
-                self._last_slow_ts = now
         except MagpieError as exc:
+            self._gpu_extra.reset_missing_baselines(())
             log.debug("Magpie telemetry failed: %s", exc)
             magpie_error = str(exc)
             snap = SystemSnapshot(
@@ -348,44 +347,57 @@ class TelemetryWorker(QtCore.QObject):
             throttle_summary=cpu_extra.throttle_summary,
         )
 
+        # No attempt yet, failed attempt (None), and successful empty list are distinct.
+        refresh_fans = self._window_visible and (
+            self._last_fan_attempt is None
+            or (now - self._last_fan_attempt) * 1000 >= self._slow_interval_ms
+        )
+        if refresh_fans:
+            self._last_fan_attempt = now
+            try:
+                self._cached_fans = self._client.get_fans()
+            except (MagpieError, OSError) as exc:
+                log.debug("Fan telemetry failed: %s", exc)
+                self._cached_fans = None
+
         # Map Magpie fans by hwmon_index
         fans_by_hwmon: dict[int, tuple[float | None, float | None]] = {}
-        for f in self._cached_fans:
+        for f in self._cached_fans or ():
             pwm = _finite(f.pwm_percent) if f.HasField("pwm_percent") else None
             fans_by_hwmon.setdefault(f.hwmon_index, (_finite(f.rpm), pwm))
 
         # ── GPUs ─────────────────────────────────────────────────────────
         gpus: list[GpuSnapshot] = []
+        self._gpu_extra.reset_missing_baselines(m_gpus)
         for gid in sorted(m_gpus.keys()):
             mg = m_gpus[gid]
-            if gid not in self._gpu_hwmon_cache:
+            if gid not in self._gpu_hwmon_cache or (refresh_fans and self._gpu_hwmon_cache[gid] is None):
                 self._gpu_hwmon_cache[gid] = _gpu_hwmon_index(gid)
             hw_idx = self._gpu_hwmon_cache[gid]
-            need_gtt = not mg.HasField("total_shared_memory")
+            details = self._window_visible and self._gpu_details.get(gid, self._default_gpu_details)
+            util_pct = _finite(mg.utilization_percent) if mg.HasField("utilization_percent") else None
+            clock = _finite(mg.clock_speed_mhz) if mg.HasField("clock_speed_mhz") else None
+            fan_rpm, fan_pwm = fans_by_hwmon.get(hw_idx, (None, None)) if hw_idx is not None else (None, None)
+            if mg.HasField("fan_speed_percent"):
+                gpu_pwm = _finite(mg.fan_speed_percent)
+                if gpu_pwm is not None:
+                    fan_pwm = gpu_pwm
             g_extra = self._gpu_extra.collect(
                 gid,
-                include_details=include_gpu_details,
-                need_gtt=need_gtt,
+                include_details=details,
+                need_gtt=self._window_visible and not (
+                    mg.HasField("total_shared_memory") and mg.HasField("used_shared_memory")
+                ),
+                need_clock=self._window_visible and clock is None,
+                need_load=self._window_visible and util_pct is None,
+                need_rpm=fan_rpm is None,
+                need_pwm=fan_pwm is None,
             )
-
-            util_pct = (
-                _finite(mg.utilization_percent)
-                if mg.HasField("utilization_percent")
-                else g_extra.utilization_pct
-            )
-            power_card = (
-                _finite(mg.power_draw_watts)
-                if mg.HasField("power_draw_watts")
-                else g_extra.power_card_w
-            )
-            fan_rpm: float | None = None
-            fan_pwm: float | None = (
-                _finite(mg.fan_speed_percent) if mg.HasField("fan_speed_percent") else None
-            )
-            if hw_idx is not None and hw_idx in fans_by_hwmon:
-                fan_rpm, magpie_pwm = fans_by_hwmon[hw_idx]
-                if fan_pwm is None:
-                    fan_pwm = magpie_pwm
+            if util_pct is None:
+                util_pct = g_extra.utilization_pct
+            power_card = _finite(mg.power_draw_watts) if mg.HasField("power_draw_watts") else None
+            if power_card is None:
+                power_card = g_extra.power_card_w
             if fan_rpm is None:
                 fan_rpm = g_extra.fan_rpm
             if fan_pwm is None:
@@ -421,7 +433,7 @@ class TelemetryWorker(QtCore.QObject):
                 vk_ver = f"{v.major}.{v.minor}.{v.patch}" if v.HasField("patch") else f"{v.major}.{v.minor}"
 
             procs: list[GpuProcessInfo] = []
-            if self._window_visible and self._show_gpu_processes:
+            if details and self._show_gpu_processes:
                 for pid, mp in mg.processes.items():
                     pe = g_extra.proc_engines.get(pid, {})
                     gpu_p = (
@@ -496,9 +508,7 @@ class TelemetryWorker(QtCore.QObject):
                     if mg.HasField("max_power_draw_watts")
                     else None,
                     voltage_v=g_extra.voltage_v,
-                    clock_mhz=_finite(mg.clock_speed_mhz)
-                    if mg.HasField("clock_speed_mhz")
-                    else g_extra.gt0_clock_mhz,
+                    clock_mhz=clock if clock is not None else g_extra.gt0_clock_mhz,
                     clock_max_mhz=_finite(mg.max_clock_speed_mhz)
                     if mg.HasField("max_clock_speed_mhz")
                     else g_extra.gt0_max_mhz,

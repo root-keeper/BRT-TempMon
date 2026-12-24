@@ -83,6 +83,15 @@ problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.c
   activity; VRAM and GTT; GPU, VRAM, memory-controller, PCIe and VRAM-channel
   temperatures; card and GPU-chip power; GT0/GT1 frequencies; fan speed; current
   and maximum PCIe link; throttle reasons; and optional GPU processes.
+  Each expanded card requests its own details. Collapsed cards keep the summary
+  and history, including Xe fallback readings for load, frequency, power and GTT.
+  With the window hidden, temperature checks continue for every GPU at the
+  configured update interval. TempMon skips supplemental Xe fdinfo scans and
+  fan requests in this mode.
+- **Fans:** while the window is open, TempMon checks the fan list on the slow
+  interval (five seconds by default), even when the previous list was empty.
+  A failed fan request leaves the current CPU and GPU readings available for
+  temperature alerts.
 - **Memory:** used / available / total RAM, Swap, and ZRAM compression statistics
   without double-counting compressed pages.
 - **Storage:** physical disks (NVMe, SSD, HDD, USB) discovered in real time with

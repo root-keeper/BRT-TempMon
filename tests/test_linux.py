@@ -14,8 +14,9 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from tempmon import i18n
 from tempmon.collectors import cpu_extra, disk_extra, gpu_xe_extra
 from tempmon.engine import TelemetryWorker
+from tempmon.magpie_client import MagpieError
 from tempmon.models import CpuSnapshot, GpuSnapshot, MemorySnapshot, SystemSnapshot
-from tempmon.proto import cpu_pb2, disks_pb2, gpus_pb2, memory_pb2
+from tempmon.proto import cpu_pb2, disks_pb2, fan_pb2, gpus_pb2, memory_pb2
 from tempmon.qt_compat import QtCore, QtWidgets
 from tempmon.settings import TempMonSettings, config_file_path
 from tempmon.ui.cards import format_smart_dialog_text
@@ -512,6 +513,167 @@ class LinuxTests(unittest.TestCase):
                     self.assertIn("42%", win.cpu_card.lbl_main.text())
                     self.assertEqual(win.cpu_card.bar_usage.value(), 42)
                     self.assertEqual(list(w.history.cpu_usage), before + [42])
+
+    def polling_worker(self, worker=None):
+        w = worker or self.worker()
+        w._cpu_extra.collect = lambda **kw: cpu_extra.CpuExtraData()
+        c = w._client
+        c.get_cpu.return_value = wire(cpu_pb2.Cpu)
+        c.get_memory.return_value = wire(memory_pb2.Memory, mem_total=100, mem_available=80)
+        c.get_disks.return_value = []
+        c.get_fans.return_value = []
+        c.get_gpus.return_value = {"a": wire(gpus_pb2.Gpu, id="a", temperature_c=40)}
+        frames = []
+        w.snapshot_ready.connect(frames.append)
+        return w, c, frames
+
+    @patch("tempmon.engine._gpu_hwmon_index", side_effect=[None, 3])
+    @patch("tempmon.engine.time")
+    def test_fan_cache_and_recovery(self, clock, index):
+        w, c, frames = self.polling_worker()
+        w._gpu_extra.collect = Mock(return_value=gpu_xe_extra.GpuExtraData(driver="xe", fan_rpm=700))
+        c.get_fans.side_effect = [
+            [], [wire(fan_pb2.Fan, hwmon_index=3, rpm=0, pwm_percent=0)],
+            MagpieError("unavailable"), [wire(fan_pb2.Fan, hwmon_index=3, rpm=950)],
+        ]
+        self.assertIsNone(w._last_fan_attempt)
+        for i in range(16):
+            clock.monotonic.return_value = i
+            w._poll_once()
+            self.assertEqual(c.get_fans.call_count, i // 5 + 1)
+            self.assertIsNone(frames[-1].magpie_error)
+            self.assertEqual(frames[-1].gpus[0].fan_rpm, [700, 0, 700, 950][i // 5])
+            if i == 0:
+                self.assertEqual(w._cached_fans, [])
+            if i == 5:
+                self.assertFalse(w._gpu_extra.collect.call_args.kwargs["need_rpm"])
+                self.assertFalse(w._gpu_extra.collect.call_args.kwargs["need_pwm"])
+            if i == 10:
+                self.assertIsNone(w._cached_fans)
+                self.assertEqual(w._last_fan_attempt, 10)
+        self.assertEqual(index.call_count, 2)
+
+    @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
+    def test_independent_gpu_cards_and_fan_error_alert(self, _index):
+        win = self.window_with_mock_worker()
+        w, c, frames = self.polling_worker(win._worker)
+        win._req_view_flags.connect(w.set_view_flags)
+        w.snapshot_ready.connect(win._on_snapshot)
+        win.settings.expanded_sections["gpu"] = True
+        win.settings.show_gpu_processes = True
+        win.show()
+        w._gpu_extra.collect = Mock(return_value=gpu_xe_extra.GpuExtraData())
+        c.get_gpus.return_value["b"] = wire(gpus_pb2.Gpu, id="b", temperature_c=96)
+        c.get_fans.side_effect = MagpieError("fans")
+        with patch.object(win.tray, "showMessage") as notify:
+            w._poll_once()
+            notify.assert_called_once()
+            self.assertIn("96°C", notify.call_args.args[1])
+            self.assertIsNone(frames[-1].magpie_error)
+            self.assertEqual(list(w.history.gpu_temp["b"]), [96])
+            win._gpu_cards["a"].btn_toggle.click()
+            w._poll_once()
+            calls = w._gpu_extra.collect.call_args_list[-2:]
+            self.assertEqual([(m.args[0], m.kwargs["include_details"]) for m in calls],
+                             [("a", False), ("b", True)])
+            win._gpu_cards["b"].btn_toggle.click()
+            win._gpu_cards["a"].btn_toggle.click()
+            w._poll_once()
+            self.assertEqual([m.kwargs["include_details"] for m in w._gpu_extra.collect.call_args_list[-2:]],
+                             [True, False])
+            win.hide()
+            w._last_fan_attempt = None
+            w._poll_once()
+            self.assertEqual(c.get_fans.call_count, 1)
+            self.assertEqual(c.get_gpus.call_count, 4)
+            self.assertEqual(len(w.history.gpu_temp["b"]), 4)
+            for m in w._gpu_extra.collect.call_args_list[-2:]:
+                for field in ("include_details", "need_load", "need_clock", "need_gtt"):
+                    self.assertFalse(m.kwargs[field])
+            notify.assert_called_once()
+
+    @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
+    @patch("tempmon.collectors.gpu_xe_extra.time")
+    def test_collapsed_xe_summary_and_resume(self, clock, _index):
+        w, c, frames = self.polling_worker()
+        w.set_view_flags(True, {"a": False}, True, True)
+        root = Path(self.tmp.name) / "xe-summary"
+        gt = root / "tile0/gt0"
+        (gt / "freq0").mkdir(parents=True)
+        (gt / "gtidle").mkdir()
+        (gt / "freq0/act_freq").write_text("1250")
+        clock.monotonic.return_value = 100
+        t = gpu_xe_extra._XeDeviceTracker("a", root)
+        t.driver, t.drm_dev_dir, t.hwmon_dir = "xe", root, root
+        w._gpu_extra._trackers["a"] = t
+        t._query_gtt_memory = Mock(return_value=(200, 30))
+        fd = root / "fdinfo"
+        t._scan_fdinfo_paths = Mock(return_value=[(1, str(fd))])
+        mg = c.get_gpus.return_value["a"]
+        mg.total_memory, mg.used_memory = 100, 20
+        for i, cycles in enumerate([10, 47, 100, 900, 920]):
+            clock.monotonic.return_value = 100 + i
+            (gt / "gtidle/idle_residency_ms").write_text(str(600 * i))
+            (root / "energy1_input").write_text(str(8000000 * i))
+            fd.write_text(f"drm-driver: xe\ndrm-client-id: 1\ndrm-pdev: a\n"
+                          f"drm-cycles-rcs: {cycles}\ndrm-total-cycles-rcs: {1000 + i * 100}\n")
+            if i == 2:
+                mg.utilization_percent = 0
+                mg.clock_speed_mhz = 900
+                mg.total_shared_memory, mg.used_shared_memory = 250, 0
+            if i == 3:
+                mg.ClearField("utilization_percent")
+                mg.ClearField("clock_speed_mhz")
+                mg.ClearField("used_shared_memory")
+            w._poll_once()
+            g = frames[-1].gpus[0]
+            self.assertEqual(g.clock_mhz, 900 if i == 2 else 1250)
+            self.assertEqual(g.gtt_used_bytes, 0 if i == 2 else 30)
+            if i:
+                self.assertEqual(g.power_card_w, 8)
+            if i == 3:
+                self.assertIsNone(g.render_pct)
+        self.assertEqual(list(w.history.gpu_usage["a"]), [37, 0, 40, 20])
+        self.assertEqual(list(w.history.gpu_vram_pct["a"]), [20] * 5)
+        self.assertEqual(t._query_gtt_memory.call_count, 4)
+        self.assertEqual(t._scan_fdinfo_paths.call_count, 1)
+
+    @patch("tempmon.collectors.gpu_xe_extra.time")
+    def test_empty_fdinfo_and_late_hwmon(self, clock):
+        root = Path(self.tmp.name) / "xe-late"
+        clock.monotonic.return_value = 0
+        t = gpu_xe_extra._XeDeviceTracker("a", root)
+        t.driver = "xe"
+        hw = root / "hwmon/hwmon3"
+        hw.mkdir(parents=True)
+        (hw / "fan1_input").write_text("1100")
+        fd = root / "fdinfo"
+        fd.write_text("drm-driver: xe\ndrm-client-id: 1\ndrm-cycles-rcs: 10\n")
+        t._scan_fdinfo_paths = Mock(side_effect=[[], [(1, str(fd))], None])
+        for i in range(11):
+            clock.monotonic.return_value = i
+            g = t.collect(need_gtt=False)
+            self.assertEqual(t._scan_fdinfo_paths.call_count, i // 5 + 1)
+            self.assertEqual(g.fan_rpm, None if i < 5 else 1100)
+            self.assertEqual(bool(t._prev_fd_clients), i >= 5)
+
+    @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
+    def test_fdinfo_baseline_after_interrupted_poll(self, _index):
+        w, c, frames = self.polling_worker()
+        root = Path(self.tmp.name) / "xe-interrupted"
+        t = gpu_xe_extra._XeDeviceTracker("a", root)
+        t.driver = "xe"
+        w._gpu_extra._trackers["a"] = t
+        t._query_gtt_memory = Mock(return_value=(None, None))
+        t._scan_fdinfo_paths = Mock(return_value=[(1, str(root))])
+        for gap in ({}, MagpieError("GPU unavailable")):
+            c.get_gpus.side_effect = [c.get_gpus.return_value, gap, c.get_gpus.return_value]
+            for cycles in (10, 20, 90):
+                root.write_text(f"drm-driver: xe\ndrm-client-id: 1\ndrm-cycles-rcs: {cycles}\n"
+                                f"drm-total-cycles-rcs: {cycles}\n")
+                w._poll_once()
+            self.assertIsNone(frames[-1].gpus[0].render_pct)
+            self.assertEqual(t._prev_fd_clients["1"]["rcs"], 90)
 
     def test_xe_fan_temporarily_unavailable(self):
         with patch.object(Path, "read_bytes", side_effect=[

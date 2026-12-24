@@ -38,7 +38,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     _req_stop = Signal()
     _req_interval = Signal(int)
-    _req_view_flags = Signal(bool, bool, bool)
+    _req_view_flags = Signal(bool, object, bool, bool)
     _req_smart = Signal(str)
 
     def __init__(self, start_minimized: bool = False) -> None:
@@ -175,6 +175,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             slow_interval_ms=self.settings.slow_interval_ms,
             history_len=self.settings.history_length,
         )
+        # start_worker polls immediately, before queued view updates can run.
+        self._worker.set_view_flags(not start_minimized, *self._gpu_view_flags())
         self._worker.moveToThread(self._thread)
 
         self._thread.started.connect(self._worker.start_worker)
@@ -193,7 +195,6 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._req_smart.connect(self._worker.fetch_disk_smart)
 
         self._thread.start()
-        self._sync_view_flags(visible=not start_minimized)
 
     def _apply_theme(self) -> None:
         self._theme = resolve_theme(self.settings.theme_mode)
@@ -209,12 +210,14 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.disks_card.setVisible(self.settings.show_disks)
         self.btn_hide.setVisible(self.settings.close_to_tray)
 
+    def _gpu_view_flags(self) -> tuple[dict[str, bool], bool, bool]:
+        shown = self.settings.show_gpu
+        cards = {gid: shown and card.is_expanded() for gid, card in self._gpu_cards.items()}
+        return cards, shown and self.settings.expanded_sections.get("gpu", True), self.settings.show_gpu_processes
+
     def _sync_view_flags(self, visible: bool | None = None) -> None:
         is_vis = self.isVisible() if visible is None else visible
-        gpu_exp = any(c.is_expanded() for c in self._gpu_cards.values()) or self.settings.expanded_sections.get(
-            "gpu", True
-        )
-        self._req_view_flags.emit(is_vis, gpu_exp, self.settings.show_gpu_processes)
+        self._req_view_flags.emit(is_vis, *self._gpu_view_flags())
 
     @Slot(str, bool)
     def _on_section_toggled(self, key: str, expanded: bool) -> None:
@@ -251,6 +254,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     def _ensure_gpu_cards(self, snap: SystemSnapshot) -> None:
         present = {g.gpu_id for g in snap.gpus}
+        changed = present != self._gpu_cards.keys()
         for stale in list(self._gpu_cards.keys()):
             if stale not in present:
                 card = self._gpu_cards.pop(stale)
@@ -265,6 +269,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
                 card.toggled.connect(self._on_section_toggled)
                 self._gpu_cards[g.gpu_id] = card
                 self.gpu_container.addWidget(card)
+        if changed:
+            self._sync_view_flags()
 
     def _render_cards(self, snap: SystemSnapshot) -> None:
         hist = self._worker.history
