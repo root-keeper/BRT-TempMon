@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +20,8 @@ def _read_float(path: Path | str, scale: float = 1.0) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw) * scale
+        value = float(raw) * scale
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import fcntl
+import math
 import os
 import struct
 import time
@@ -56,7 +57,8 @@ def _read_float(path: Path | str, scale: float = 1.0) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw) * scale
+        value = float(raw) * scale
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 

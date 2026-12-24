@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections import deque
 from pathlib import Path
@@ -47,6 +48,11 @@ _SMART_RESULT_NAMES = {
     disks_pb2.SmartData.TestResult.FatalError: "Fatal Error",
     disks_pb2.SmartData.TestResult.InProgress: "In Progress",
 }
+
+
+def _finite(value: float) -> float | None:
+    """Discard undefined samples before history, alerts or Qt receive them."""
+    return float(value) if math.isfinite(value) else None
 
 
 def _read_proc_name(pid: int) -> str:
@@ -323,16 +329,16 @@ class TelemetryWorker(QtCore.QObject):
         cpu_extra = self._cpu_extra.collect(include_details=include_cpu_details)
         cpu = CpuSnapshot(
             name=m_cpu.name if m_cpu.HasField("name") else "Unknown CPU",
-            total_usage_pct=float(m_cpu.total_usage_percent),
-            kernel_usage_pct=float(m_cpu.kernel_usage_percent),
-            core_usage_pct=[float(v) for v in m_cpu.core_usage_percent],
-            freq_mhz=float(m_cpu.current_frequency_mhz),
+            total_usage_pct=_finite(m_cpu.total_usage_percent),
+            kernel_usage_pct=_finite(m_cpu.kernel_usage_percent),
+            core_usage_pct=[_finite(v) for v in m_cpu.core_usage_percent],
+            freq_mhz=_finite(m_cpu.current_frequency_mhz),
             core_freqs_mhz=cpu_extra.core_freqs_mhz,
-            temp_c=float(m_cpu.temperature_celsius)
+            temp_c=_finite(m_cpu.temperature_celsius)
             if m_cpu.HasField("temperature_celsius")
             else None,
             core_temps_c=cpu_extra.core_temps_c,
-            power_w=float(m_cpu.power_draw_w) if m_cpu.HasField("power_draw_w") else None,
+            power_w=_finite(m_cpu.power_draw_w) if m_cpu.HasField("power_draw_w") else None,
             voltage_v=cpu_extra.voltage_v,
             governor=m_cpu.frequency_governor
             if m_cpu.HasField("frequency_governor")
@@ -343,10 +349,10 @@ class TelemetryWorker(QtCore.QObject):
         )
 
         # Map Magpie fans by hwmon_index
-        fans_by_hwmon: dict[int, tuple[float, float | None]] = {}
+        fans_by_hwmon: dict[int, tuple[float | None, float | None]] = {}
         for f in self._cached_fans:
-            pwm = float(f.pwm_percent) if f.HasField("pwm_percent") else None
-            fans_by_hwmon.setdefault(f.hwmon_index, (float(f.rpm), pwm))
+            pwm = _finite(f.pwm_percent) if f.HasField("pwm_percent") else None
+            fans_by_hwmon.setdefault(f.hwmon_index, (_finite(f.rpm), pwm))
 
         # ── GPUs ─────────────────────────────────────────────────────────
         gpus: list[GpuSnapshot] = []
@@ -363,18 +369,18 @@ class TelemetryWorker(QtCore.QObject):
             )
 
             util_pct = (
-                float(mg.utilization_percent)
+                _finite(mg.utilization_percent)
                 if mg.HasField("utilization_percent")
                 else g_extra.utilization_pct
             )
             power_card = (
-                float(mg.power_draw_watts)
+                _finite(mg.power_draw_watts)
                 if mg.HasField("power_draw_watts")
                 else g_extra.power_card_w
             )
             fan_rpm: float | None = None
             fan_pwm: float | None = (
-                float(mg.fan_speed_percent) if mg.HasField("fan_speed_percent") else None
+                _finite(mg.fan_speed_percent) if mg.HasField("fan_speed_percent") else None
             )
             if hw_idx is not None and hw_idx in fans_by_hwmon:
                 fan_rpm, magpie_pwm = fans_by_hwmon[hw_idx]
@@ -419,17 +425,17 @@ class TelemetryWorker(QtCore.QObject):
                 for pid, mp in mg.processes.items():
                     pe = g_extra.proc_engines.get(pid, {})
                     gpu_p = (
-                        float(mp.gpu_usage_percent)
+                        _finite(mp.gpu_usage_percent)
                         if mp.HasField("gpu_usage_percent")
                         else pe.get("gpu")
                     )
                     enc_p = (
-                        float(mp.encode_usage_percent)
+                        _finite(mp.encode_usage_percent)
                         if mp.HasField("encode_usage_percent")
                         else pe.get("enc")
                     )
                     dec_p = (
-                        float(mp.decode_usage_percent)
+                        _finite(mp.decode_usage_percent)
                         if mp.HasField("decode_usage_percent")
                         else pe.get("dec")
                     )
@@ -465,10 +471,10 @@ class TelemetryWorker(QtCore.QObject):
                     compute_pct=g_extra.compute_pct,
                     video_pct=g_extra.video_pct,
                     copy_pct=g_extra.copy_pct,
-                    encoder_pct=float(mg.encoder_percent)
+                    encoder_pct=_finite(mg.encoder_percent)
                     if mg.HasField("encoder_percent")
                     else None,
-                    decoder_pct=float(mg.decoder_percent)
+                    decoder_pct=_finite(mg.decoder_percent)
                     if mg.HasField("decoder_percent")
                     else None,
                     vram_total_bytes=int(mg.total_memory)
@@ -479,27 +485,27 @@ class TelemetryWorker(QtCore.QObject):
                     else None,
                     gtt_total_bytes=gtt_total,
                     gtt_used_bytes=gtt_used,
-                    temp_c=float(mg.temperature_c) if mg.HasField("temperature_c") else None,
+                    temp_c=_finite(mg.temperature_c) if mg.HasField("temperature_c") else None,
                     vram_temp_c=g_extra.vram_temp_c,
                     mctrl_temp_c=g_extra.mctrl_temp_c,
                     pcie_temp_c=g_extra.pcie_temp_c,
                     vram_ch_max_temp_c=g_extra.vram_ch_max_temp_c,
                     power_card_w=power_card,
                     power_chip_w=g_extra.power_chip_w,
-                    power_max_w=float(mg.max_power_draw_watts)
+                    power_max_w=_finite(mg.max_power_draw_watts)
                     if mg.HasField("max_power_draw_watts")
                     else None,
                     voltage_v=g_extra.voltage_v,
-                    clock_mhz=float(mg.clock_speed_mhz)
+                    clock_mhz=_finite(mg.clock_speed_mhz)
                     if mg.HasField("clock_speed_mhz")
                     else g_extra.gt0_clock_mhz,
-                    clock_max_mhz=float(mg.max_clock_speed_mhz)
+                    clock_max_mhz=_finite(mg.max_clock_speed_mhz)
                     if mg.HasField("max_clock_speed_mhz")
                     else g_extra.gt0_max_mhz,
-                    mem_clock_mhz=float(mg.memory_speed_mhz)
+                    mem_clock_mhz=_finite(mg.memory_speed_mhz)
                     if mg.HasField("memory_speed_mhz")
                     else None,
-                    mem_clock_max_mhz=float(mg.max_memory_speed_mhz)
+                    mem_clock_max_mhz=_finite(mg.max_memory_speed_mhz)
                     if mg.HasField("max_memory_speed_mhz")
                     else None,
                     gt0_clock_mhz=g_extra.gt0_clock_mhz,
@@ -574,10 +580,10 @@ class TelemetryWorker(QtCore.QObject):
                     smart_interface=smart_if,
                     temp_c=temp_c,
                     extra_temps_c=d_extra.extra_temps_c,
-                    busy_pct=float(md.busy_percent),
+                    busy_pct=_finite(md.busy_percent),
                     rx_bytes_ps=int(md.rx_speed_bytes_ps),
                     tx_bytes_ps=int(md.tx_speed_bytes_ps),
-                    response_time_ms=float(md.response_time_ms),
+                    response_time_ms=_finite(md.response_time_ms),
                     serial_number=md.serial_number if md.HasField("serial_number") else None,
                     rotation_rate=int(md.rotation_rate)
                     if md.HasField("rotation_rate") and md.rotation_rate > 0

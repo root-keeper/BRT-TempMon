@@ -34,10 +34,17 @@ def _bar_chunk_color(pct: float | None, accent: str) -> str:
     return accent
 
 
+def _set_percent(bar: QtWidgets.QProgressBar, value: float | None) -> None:
+    if value is None:
+        bar.reset()
+    else:
+        bar.setValue(round(value))
+
+
 def _make_bar() -> QtWidgets.QProgressBar:
     bar = QtWidgets.QProgressBar()
     bar.setRange(0, 100)
-    bar.setValue(0)
+    bar.reset()
     bar.setTextVisible(False)
     bar.setFixedHeight(7)
     return bar
@@ -158,7 +165,7 @@ class CpuCard(CollapsibleCard):
         self.lbl_main.setText(main_txt)
 
         pct = cpu.total_usage_pct
-        self.bar_usage.setValue(int(round(pct)) if pct is not None else 0)
+        _set_percent(self.bar_usage, pct)
         col = _bar_chunk_color(pct, theme.accent)
         self.bar_usage.setStyleSheet(
             f"QProgressBar::chunk {{ background-color: {col}; border-radius: 4px; }}"
@@ -185,7 +192,7 @@ class CpuCard(CollapsibleCard):
                     f_str = ""
                     if idx < len(cpu.core_freqs_mhz) and cpu.core_freqs_mhz[idx] is not None:
                         f_str = f" ({cpu.core_freqs_mhz[idx]:.0f}M)"
-                    u_parts.append(f"T{idx}: {u:.0f}%{f_str}")
+                    u_parts.append(f"T{idx}: {fmt_pct(u)}{f_str}")
                 self.lbl_cores_load.setText(tr("Threads: ") + " · ".join(u_parts))
             else:
                 self.lbl_cores_load.setText(tr("Threads: N/A"))
@@ -275,7 +282,7 @@ class GpuCard(CollapsibleCard):
         )
 
         util = gpu.utilization_pct
-        self.bar_util.setValue(int(round(util)) if util is not None else 0)
+        _set_percent(self.bar_util, util)
         u_col = _bar_chunk_color(util, theme.accent)
         self.bar_util.setStyleSheet(
             f"QProgressBar::chunk {{ background-color: {u_col}; border-radius: 4px; }}"
@@ -291,7 +298,7 @@ class GpuCard(CollapsibleCard):
             v_col = _bar_chunk_color(vpct, theme.title)
         else:
             vram_txt = tr("VRAM: N/A")
-            self.bar_vram.setValue(0)
+            self.bar_vram.reset()
             v_col = theme.title
 
         if gpu.gtt_total_bytes and gpu.gtt_used_bytes is not None:
@@ -434,10 +441,10 @@ class MemoryCard(CollapsibleCard):
                     fmt_bytes(mem.available_bytes),
                 )
             )
-            self.bar_ram.setValue(int(round(mem.used_pct or 0.0)))
+            _set_percent(self.bar_ram, mem.used_pct)
         else:
             self.lbl_main.setText(tr("RAM: N/A"))
-            self.bar_ram.setValue(0)
+            self.bar_ram.reset()
 
         col = _bar_chunk_color(mem.used_pct, theme.ok_fg)
         self.bar_ram.setStyleSheet(
@@ -575,7 +582,7 @@ class DisksCard(CollapsibleCard):
             btn_smart.setVisible(show_details and disk.smart_interface is not None)  # type: ignore[attr-defined]
 
             busy = disk.busy_pct
-            bar.setValue(int(round(busy)) if busy is not None else 0)  # type: ignore[attr-defined]
+            _set_percent(bar, busy)  # type: ignore[attr-defined]
             col = _bar_chunk_color(busy, theme.accent)
             bar.setStyleSheet(  # type: ignore[attr-defined]
                 f"QProgressBar::chunk {{ background-color: {col}; border-radius: 4px; }}"

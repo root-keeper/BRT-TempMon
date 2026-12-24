@@ -308,3 +308,45 @@ class LinuxTests(unittest.TestCase):
                 self.assertIn(f"Exec={command} --minimized", target.read_text())
                 win._set_autostart(False)
                 self.assertFalse(target.exists())
+
+    def test_nonfinite_samples_and_recovery(self):
+        w = self.worker()
+        client = w._client
+        client.get_memory.return_value = wire(memory_pb2.Memory)
+        client.get_gpus.return_value = {}
+        client.get_fans.return_value = []
+        client.get_disks.return_value = []
+        w._cpu_extra.collect = lambda **kw: cpu_extra.CpuExtraData()
+        frames = []
+        w.snapshot_ready.connect(frames.append)
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        win._worker = w
+        win.show()
+        win.cpu_card.set_expanded(True)
+        with patch.object(win.tray, "showMessage") as notify:
+            for lang, missing in (("en", "N/A"), ("ru", "н/д")):
+                self.switch(win, lang, "light")
+                for bad in (float("nan"), float("inf"), float("-inf")):
+                    before = list(w.history.cpu_usage)
+                    client.get_cpu.return_value = wire(
+                        cpu_pb2.Cpu, total_usage_percent=bad, temperature_celsius=bad,
+                        core_usage_percent=[bad, 0])
+                    w._poll_once()
+                    win._on_snapshot(frames[-1])
+                    self.assertIsNone(frames[-1].cpu.total_usage_pct)
+                    self.assertIsNone(frames[-1].cpu.temp_c)
+                    self.assertEqual(list(w.history.cpu_usage), before)
+                    self.assertEqual(list(w.history.cpu_temp), [])
+                    self.assertIn(missing, win.cpu_card.lbl_main.text())
+                    self.assertIn("T0: " + missing, win.cpu_card.lbl_cores_load.text())
+                    self.assertLess(win.cpu_card.bar_usage.value(), 0)
+                    notify.assert_not_called()
+                    client.get_cpu.return_value = wire(cpu_pb2.Cpu, total_usage_percent=42)
+                    w._poll_once()
+                    win._on_snapshot(frames[-1])
+                    self.assertIn("42%", win.cpu_card.lbl_main.text())
+                    self.assertEqual(win.cpu_card.bar_usage.value(), 42)
+                    self.assertEqual(list(w.history.cpu_usage), before + [42])

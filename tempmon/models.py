@@ -70,7 +70,7 @@ class CpuSnapshot:
     name: str = "Unknown CPU"
     total_usage_pct: float | None = None
     kernel_usage_pct: float | None = None
-    core_usage_pct: list[float] = field(default_factory=list)
+    core_usage_pct: list[float | None] = field(default_factory=list)
     freq_mhz: float | None = None
     core_freqs_mhz: list[float | None] = field(default_factory=list)
     temp_c: float | None = None
