@@ -181,6 +181,12 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._worker.moveToThread(self._thread)
 
         self._thread.started.connect(self._worker.start_worker)
+        # quit() is thread-safe. Cleanup must finish before the event loop stops,
+        # even when the GUI is waiting for exit during session shutdown.
+        self._worker.stopped.connect(self._thread.quit, QtCore.Qt.ConnectionType.DirectConnection)
+        self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.finished.connect(self._finish_quit)
+        QtWidgets.QApplication.instance().aboutToQuit.connect(self._wait_for_backend)
         self._worker.snapshot_ready.connect(self._on_snapshot)
         self._worker.smart_ready.connect(self._on_smart_ready)
 
@@ -230,6 +236,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def _on_smart_ready(
         self, disk_id: str, smart: DiskSmartSnapshot | None, error_msg: str
     ) -> None:
+        if self._quitting:
+            return
         if smart is None:
             message = {
                 "unavailable": tr("Magpie unavailable"),
@@ -304,6 +312,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     @Slot(object)
     def _on_snapshot(self, snap: SystemSnapshot) -> None:
+        if self._quitting:
+            return
         self._last_snap = snap
         self._update_status(snap)
         if snap.magpie_error:
@@ -479,20 +489,26 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             event.ignore()
             self.hide()
             return
-        self._shutdown_backend()
+        self.quit_app()
         event.accept()
 
-    def _shutdown_backend(self) -> None:
+    @Slot()
+    def quit_app(self) -> None:
         if self._quitting:
             return
         self._quitting = True
-        self._req_stop.emit()
-        self._thread.quit()
-        self._thread.wait(4000)
-
-    def quit_app(self) -> None:
-        self._shutdown_backend()
         self.tray.hide()
-        app = QtWidgets.QApplication.instance()
-        if app is not None:
-            app.quit()
+        self.hide()
+        self._thread.requestInterruption()
+        self._req_stop.emit()
+
+    @Slot()
+    def _wait_for_backend(self) -> None:
+        # External quit (e.g. desktop logout) can bypass closeEvent.
+        self.quit_app()
+        self._thread.wait()
+
+    @Slot()
+    def _finish_quit(self) -> None:
+        if self._quitting:
+            QtWidgets.QApplication.quit()

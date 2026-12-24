@@ -130,6 +130,7 @@ class TelemetryHistory:
 class TelemetryWorker(QtCore.QObject):
     """Runs inside dedicated QThread: owns MagpieClient + supplemental collectors."""
 
+    stopped = Signal()
     snapshot_ready = Signal(object)
     smart_ready = Signal(str, object, str)  # disk_id, DiskSmartSnapshot | None, error_msg
 
@@ -168,6 +169,8 @@ class TelemetryWorker(QtCore.QObject):
         except Exception as exc:
             log.error("Failed to start Magpie on worker init: %s", exc)
 
+        if self.thread().isInterruptionRequested():
+            return
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(self._interval_ms)
         self._timer.timeout.connect(self._poll_once)
@@ -179,9 +182,14 @@ class TelemetryWorker(QtCore.QObject):
         self._stopped = True
         if self._timer is not None:
             self._timer.stop()
-        if self._client is not None:
-            self._client.stop()
+        try:
+            if self._client is not None:
+                self._client.stop()
+        except Exception:
+            log.exception("Failed to stop Magpie")
+        finally:
             self._client = None
+            self.stopped.emit()
 
     @Slot(int)
     def set_interval_ms(self, interval_ms: int) -> None:

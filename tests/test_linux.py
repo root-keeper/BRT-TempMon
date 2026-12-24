@@ -249,3 +249,44 @@ class LinuxTests(unittest.TestCase):
         with patch.object(QtWidgets.QMessageBox, "information") as dialog:
             win._on_smart_ready("sda", None, "no_data")
             self.assertIn("нет данных", dialog.call_args.args[2])
+
+    def test_failed_dial_cleanup(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.nng_ipc import NngError
+
+        failed, connected = Mock(), Mock()
+        failed.dial.side_effect = NngError("dial", 1, "not ready")
+        with patch("tempmon.magpie_client.subprocess.Popen") as proc, \
+                patch("tempmon.magpie_client.NngReqSocket", side_effect=[failed, connected]):
+            proc.return_value.poll.return_value = None
+            client = MagpieClient(Path("fake"), Path(self.tmp.name))
+            client.start()
+            failed.close.assert_called_once()
+            connected.close.assert_not_called()
+            client.stop()
+            connected.close.assert_called_once()
+            proc.return_value.terminate.assert_called_once()
+
+    def test_close_during_startup(self):
+        import threading
+
+        started = threading.Event()
+        resume = threading.Event()
+        def slow_start(timeout_s):
+            started.set()
+            resume.wait(2)
+
+        with patch("tempmon.engine.MagpieClient") as factory:
+            factory.return_value.start.side_effect = slow_start
+            win = TempMonMainWindow()
+            win.settings.close_to_tray = False
+            win.show()
+            is_started = started.wait(2)
+            win.close()
+            resume.set()
+            self.assertTrue(win._thread.wait(3000))
+            self.assertTrue(is_started)
+            self.assertFalse(win.tray.isVisible())
+            factory.return_value.stop.assert_called_once()
+            win.deleteLater()
+            self.app.processEvents()
