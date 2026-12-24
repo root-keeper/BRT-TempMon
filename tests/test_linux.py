@@ -350,3 +350,12 @@ class LinuxTests(unittest.TestCase):
                     self.assertIn("42%", win.cpu_card.lbl_main.text())
                     self.assertEqual(win.cpu_card.bar_usage.value(), 42)
                     self.assertEqual(list(w.history.cpu_usage), before + [42])
+
+    def test_xe_fan_temporarily_unavailable(self):
+        with patch.object(Path, "read_bytes", side_effect=[
+            None, BlockingIOError(), b"\xff", b"nan\n", b"0\n", b"1200\n"
+        ]):
+            for _ in range(4):
+                self.assertIsNone(gpu_xe_extra._read_float("fan1_input"))
+            self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 0)
+            self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 1200)

@@ -6,7 +6,8 @@
   The selection persists across sessions and takes effect immediately.
 - Keep disk details and the SMART button visible across refreshes.
   Identify the last SMART self-test and show interpreted ATA values with their units.
-- Treat non-finite sensor readings as unavailable and resume display on the next valid sample.
+- Handle temporarily unavailable Intel Xe sensors and non-finite readings.
+  Resume display on the next valid sample.
 - Close failed IPC connections and stop the private Magpie process before quitting.
   Closing the window now exits when minimizing to the tray is disabled.
 - Use the installed launcher for Debian autostart. Removing source integration

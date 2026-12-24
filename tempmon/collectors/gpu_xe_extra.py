@@ -47,8 +47,11 @@ class _XeMemRegion(ctypes.Structure):
 
 def _read_text(path: Path | str) -> str | None:
     try:
-        return Path(path).read_text(encoding="utf-8").strip()
-    except OSError:
+        # A temporarily unavailable sysfs attribute can return EAGAIN.
+        # Python 3.13's text decoder cannot handle the resulting None.
+        data = Path(path).read_bytes()
+        return data.decode("utf-8").strip() if data is not None else None
+    except (OSError, UnicodeDecodeError):
         return None
 
 
