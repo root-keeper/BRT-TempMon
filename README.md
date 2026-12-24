@@ -110,8 +110,10 @@ bundled Magpie backend and does not require smartmontools.
 ### Known limitations and testing
 
 - Sensor coverage varies by hardware, driver and permissions. Extended GPU
-  details are specific to Intel `xe`. On multi-GPU systems the tray and GPU
-  temperature alerts use the first GPU in the list.
+  details are specific to Intel `xe`. Each GPU has its own temperature alert
+  cooldown. The tray identifies the hottest GPU reporting a temperature.
+  If all temperatures are unavailable, it shows one GPU’s other metrics
+  with N/A for temperature.
 - A desktop with a working system tray is needed for tray controls. While
   Magpie is unavailable, the tray may retain the last readings. Check the
   connection status in the main window.

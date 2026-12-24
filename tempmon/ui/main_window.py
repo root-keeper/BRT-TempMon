@@ -21,7 +21,7 @@ from tempmon.ui.cards import (
 )
 from tempmon.ui.settings_dialog import SettingsDialog
 from tempmon.ui.theme import PaletteTheme, build_stylesheet, resolve_theme
-from tempmon.ui.tray import format_tray_lines, make_tray_icon
+from tempmon.ui.tray import format_tray_lines, gpu_label, make_tray_icon, tray_gpu
 
 
 def autostart_desktop_path() -> Path:
@@ -303,9 +303,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         if self.settings.show_disks:
             self.disks_card.update_data(snap.disks, self._theme)
 
-    def _can_alert(self, key: str) -> bool:
-        now = time.time()
-        if now - self._last_alert.get(key, 0.0) >= self.settings.alert_cooldown_s:
+    def _can_alert(self, key: str, now: float) -> bool:
+        if key not in self._last_alert:
             self._last_alert[key] = now
             return True
         return False
@@ -342,13 +341,13 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     def _update_tray(self, snap: SystemSnapshot) -> None:
         # Update tray icon & tooltip (cheap even when hidden)
-        primary_gpu_temp = snap.gpus[0].temp_c if snap.gpus else None
+        gpu = tray_gpu(snap)
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        icon = make_tray_icon(snap.cpu.temp_c, primary_gpu_temp, snap.memory.used_pct, scale=dpr)
+        icon = make_tray_icon(snap.cpu.temp_c, gpu.temp_c if gpu else None, snap.memory.used_pct, scale=dpr)
         self.tray.setIcon(icon)
         self.setWindowIcon(icon)
 
-        cpu_line, gpu_line, ram_line, disk_line = format_tray_lines(snap)
+        cpu_line, gpu_line, ram_line, disk_line = format_tray_lines(snap, gpu)
         self.tray.setToolTip(
             tr("CPU: {0}\nGPU: {1}\nRAM: {2}\nDrive: {3}", cpu_line, gpu_line, ram_line, disk_line)
         )
@@ -358,23 +357,30 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.act_disk.setText(tr("Drive: {0}", disk_line))
 
     def _check_alerts(self, snap: SystemSnapshot) -> None:
-        primary_gpu_temp = snap.gpus[0].temp_c if snap.gpus else None
         if self.settings.alerts_enabled:
-            if snap.cpu.temp_c is not None and snap.cpu.temp_c >= self.settings.cpu_crit_temp and self._can_alert("cpu"):
+            now = time.monotonic()
+            # Keep cooldowns through brief disconnects, then forget expired IDs.
+            for key, sent in list(self._last_alert.items()):
+                if now - sent >= self.settings.alert_cooldown_s:
+                    del self._last_alert[key]
+            if snap.cpu.temp_c is not None and snap.cpu.temp_c >= self.settings.cpu_crit_temp and self._can_alert("cpu", now):
                 self.tray.showMessage(
                     tr("CPU overheating"),
                     f"CPU: {snap.cpu.temp_c:.0f}°C",
                     QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
                     5000,
                 )
-            if primary_gpu_temp is not None and primary_gpu_temp >= self.settings.gpu_crit_temp and self._can_alert("gpu"):
-                self.tray.showMessage(
-                    tr("GPU overheating"),
-                    f"GPU: {primary_gpu_temp:.0f}°C",
-                    QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
-                    5000,
-                )
-            if snap.memory.used_pct is not None and snap.memory.used_pct >= self.settings.ram_crit_pct and self._can_alert("ram"):
+            for gpu in snap.gpus:
+                if gpu.temp_c is None or gpu.temp_c < self.settings.gpu_crit_temp:
+                    continue
+                if self._can_alert(f"gpu:{gpu.gpu_id}", now):
+                    self.tray.showMessage(
+                        tr("GPU overheating"),
+                        f"GPU {gpu_label(gpu)}: {gpu.temp_c:.0f}°C",
+                        QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
+                        5000,
+                    )
+            if snap.memory.used_pct is not None and snap.memory.used_pct >= self.settings.ram_crit_pct and self._can_alert("ram", now):
                 self.tray.showMessage(
                     tr("High memory usage"),
                     tr("Used: {0:.0f}%", snap.memory.used_pct),

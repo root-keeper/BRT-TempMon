@@ -14,11 +14,13 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from tempmon import i18n
 from tempmon.collectors import cpu_extra, disk_extra, gpu_xe_extra
 from tempmon.engine import TelemetryWorker
+from tempmon.models import CpuSnapshot, GpuSnapshot, MemorySnapshot, SystemSnapshot
 from tempmon.proto import cpu_pb2, disks_pb2, gpus_pb2, memory_pb2
 from tempmon.qt_compat import QtCore, QtWidgets
 from tempmon.settings import TempMonSettings, config_file_path
 from tempmon.ui.cards import format_smart_dialog_text
 from tempmon.ui.main_window import TempMonMainWindow
+from tempmon.ui.tray import make_tray_icon
 
 
 def wire(cls, **values):
@@ -228,6 +230,93 @@ class LinuxTests(unittest.TestCase):
             self.assertEqual(len(win.disks_card._rows), int(bool(keys)))
             self.assertIsNone(frames[-1].cpu.temp_c)
             self.assertIn("compressed", win.mem_card.lbl_extra.text())
+
+    def gpu_window(self):
+        with patch.object(TempMonMainWindow, "_init_worker"):
+            win = TempMonMainWindow()
+        win._worker = self.worker()
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.tray.hide)
+        return win
+
+    @patch("tempmon.ui.main_window.time")
+    def test_multi_gpu_alerts(self, clock):
+        win = self.gpu_window()
+        clock.monotonic.return_value = 100
+        a = GpuSnapshot("a", "Alpha", temp_c=40, utilization_pct=10)
+        b = GpuSnapshot("b", "Beta", temp_c=95, utilization_pct=70)
+        snap = SystemSnapshot(0, CpuSnapshot(), [a, b], MemorySnapshot(), [])
+        with patch.object(win.tray, "showMessage") as notify:
+            with patch("tempmon.ui.main_window.make_tray_icon", wraps=make_tray_icon) as icon:
+                win._on_snapshot(snap)
+                self.assertEqual(icon.call_args.args[1], 95)
+            notify.assert_called_once()
+            self.assertEqual(notify.call_args.args[:2], ("GPU overheating", "GPU Beta (b): 95°C"))
+            self.assertIn("Beta (b): 95°C | 70%", win.act_gpu.text())
+            self.assertIn(win.act_gpu.text(), win.tray.toolTip())
+            snap.gpus.reverse()
+            self.switch(win, "ru", "dark")
+            win._on_snapshot(snap)
+            notify.assert_called_once()
+
+            clock.monotonic.return_value = 110
+            a.temp_c = win.settings.gpu_crit_temp
+            win._on_snapshot(snap)
+            self.assertEqual(notify.call_count, 2)
+            self.assertIn("перегрев", notify.call_args.args[0])
+            self.assertIn("Alpha (a)", notify.call_args.args[1])
+            snap.gpus = [a]
+            win._on_snapshot(snap)
+            self.assertIn("Alpha", win.act_gpu.text())
+            self.switch(win, "en", "light")
+            snap.gpus = [a, b]
+            win._on_snapshot(snap)
+            self.assertEqual(notify.call_count, 2)
+
+            clock.monotonic.return_value = 100 + win.settings.alert_cooldown_s
+            win._on_snapshot(snap)
+            self.assertEqual(notify.call_count, 3)
+            self.assertIn("Beta", notify.call_args.args[1])
+            snap.gpus = [GpuSnapshot("card-c", temp_c=97)]
+            win._on_snapshot(snap)
+            self.assertEqual(notify.call_args.args[1], "GPU card-c: 97°C")
+
+    @patch("tempmon.engine._gpu_hwmon_index", return_value=None)
+    def test_gpu_temperature_recovery(self, _index):
+        win = self.gpu_window()
+        w = win._worker
+        client = w._client
+        client.get_cpu.return_value = wire(cpu_pb2.Cpu)
+        client.get_memory.return_value = wire(memory_pb2.Memory)
+        client.get_fans.return_value = []
+        client.get_disks.return_value = []
+        w._cpu_extra.collect = lambda **kw: cpu_extra.CpuExtraData()
+        w._gpu_extra.collect = lambda *args, **kw: gpu_xe_extra.GpuExtraData()
+        w.snapshot_ready.connect(win._on_snapshot)
+
+        def poll(**temps):
+            client.get_gpus.return_value = {
+                k: wire(gpus_pb2.Gpu, id=k, device_name="Twin", temperature_c=t)
+                for k, t in temps.items()
+            }
+            w._poll_once()
+
+        with patch.object(win.tray, "showMessage") as notify:
+            poll(a=None, b=0)
+            self.assertIn("Twin (b): 0°C", win.act_gpu.text())
+            poll(a=float("inf"), b=float("nan"))
+            self.assertIn("N/A", win.act_gpu.text())
+            poll()
+            self.assertEqual(win.act_gpu.text(), "GPU: N/A")
+            notify.assert_not_called()
+            poll(a=92, b=92)
+            self.assertEqual(notify.call_count, 2)
+            self.assertEqual({call.args[1] for call in notify.call_args_list},
+                             {"GPU Twin (a): 92°C", "GPU Twin (b): 92°C"})
+            poll(a=None, b=None)
+            poll(a=96, b=None)
+            self.assertIn("Twin (a): 96°C", win.act_gpu.text())
+            self.assertEqual(notify.call_count, 2)
 
     def test_errors_and_tray_menu(self):
         with patch.object(TempMonMainWindow, "_init_worker"):
