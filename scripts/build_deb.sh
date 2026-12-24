@@ -3,9 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PKG_NAME="tempmon"
-VERSION="2.0.0"
+VERSION="$(cd "$ROOT_DIR" && python3 -c 'from tempmon import __version__; print(__version__)')"
 ARCH="$(dpkg --print-architecture)"
-STAGE="$ROOT_DIR/dist/${PKG_NAME}_${VERSION}_${ARCH}"
 OUT_DEB="$ROOT_DIR/dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
 
 if [[ ! -x "$ROOT_DIR/bin/tempmon-magpie" ]]; then
@@ -18,14 +17,28 @@ if [[ ! -s "$ROOT_DIR/share/hw.db" ]]; then
     exit 1
 fi
 
-for tool in rsync dpkg-deb; do
+for tool in rsync dpkg-deb dpkg-shlibdeps; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Error: required packaging tool '$tool' not found" >&2
         exit 1
     fi
 done
 
-rm -rf "$STAGE"
+# Detect versioned ELF dependencies in the same distribution that built Magpie.
+mkdir -p "$ROOT_DIR/dist"
+WORK="$(mktemp -d "$ROOT_DIR/dist/pkg.XXXXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+STAGE="$WORK/root"
+mkdir "$WORK/debian"
+printf 'Source: tempmon\nPackage: tempmon\nArchitecture: any\nDescription: TempMon\n' > "$WORK/debian/control"
+SHLIBS="$(cd "$WORK" && dpkg-shlibdeps -O "$ROOT_DIR/bin/tempmon-magpie")"
+SHLIBS="${SHLIBS#shlibs:Depends=}"
+test -n "$SHLIBS"
+# ctypes loads NNG at runtime. Forky also supports upgrades from libnng1.
+NNG_DEP=libnng1
+if [ "$(dpkg-query -W -f='${db:Status-Status}' libnng2 2>/dev/null || true)" = installed ]; then
+    NNG_DEP="libnng2 | libnng1"
+fi
 mkdir -p \
     "$STAGE/DEBIAN" \
     "$STAGE/usr/bin" \
@@ -55,26 +68,16 @@ chmod 755 "$STAGE/usr/bin/tempmon"
 
 install -m 644 "$ROOT_DIR/assets/tempmon.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/tempmon.svg"
 
-cat > "$STAGE/usr/share/applications/tempmon.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Version=1.0
-Name=BRT™ TempMon
-Comment=Lightweight hardware and temperature monitor (Magpie backend)
-Comment[ru]=Мониторинг оборудования и температуры на базе Magpie
-Exec=/usr/bin/tempmon
-Icon=tempmon
-Terminal=false
-Categories=System;Monitor;
-StartupNotify=false
-EOF
+install -m 644 "$ROOT_DIR/integration/tempmon.desktop" "$STAGE/usr/share/applications/tempmon.desktop"
 
 install -m 644 "$ROOT_DIR/LICENSE" "$STAGE/usr/share/doc/tempmon/LICENSE"
 install -m 644 "$ROOT_DIR/COPYRIGHT" "$STAGE/usr/share/doc/tempmon/COPYRIGHT"
+install -m 644 "$ROOT_DIR/CHANGELOG.md" "$STAGE/usr/share/doc/tempmon/CHANGELOG.md"
 install -m 644 "$ROOT_DIR/README.md" "$STAGE/usr/share/doc/tempmon/README.md"
 install -m 644 "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.md"
 install -m 644 "$ROOT_DIR/third_party/LibreHardwareMonitor/LICENSE" "$STAGE/usr/share/doc/tempmon/LICENSE.LibreHardwareMonitor"
 install -m 644 "$ROOT_DIR/third_party/LibreHardwareMonitor/THIRD-PARTY-NOTICES.txt" "$STAGE/usr/share/doc/tempmon/LibreHardwareMonitor.THIRD-PARTY-NOTICES.txt"
+install -m 644 "$ROOT_DIR/third_party/magpie/src/COPYING" "$STAGE/usr/share/doc/tempmon/LICENSE.Magpie"
 install -m 644 "$ROOT_DIR/third_party/magpie/THIRD_PARTY_NOTICES.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.Magpie.md"
 install -m 644 "$ROOT_DIR/third_party/windows/NOTICE.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.Windows.md"
 install -d "$STAGE/usr/share/doc/tempmon/licenses"
@@ -108,12 +111,12 @@ INSTALLED_KB=$(du -sk "$STAGE" | awk '{print $1}')
 
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: $PKG_NAME
-Version: $VERSION
+Version: ${VERSION}-1
 Section: utils
 Priority: optional
 Architecture: $ARCH
 Installed-Size: $INSTALLED_KB
-Depends: python3 (>= 3.11), python3-pyqt6, python3-protobuf, libnng1, libdrm2, libudev1, libgbm1
+Depends: $SHLIBS, python3 (>= 3.11), python3-pyqt6, python3-protobuf, $NNG_DEP, libdrm2
 Maintainer: ByReT (FqU) <root-keeper@users.noreply.github.com>
 Homepage: https://github.com/root-keeper/BRT-TempMon
 Description: Lightweight Qt6 hardware & temperature tray monitor powered by Magpie
@@ -125,6 +128,5 @@ EOF
 chmod 0755 "$STAGE/DEBIAN"
 find "$STAGE" -type d -exec chmod 0755 {} +
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT_DEB"
-rm -rf "$STAGE"
 echo "Built Debian package: $OUT_DEB"
 dpkg-deb --info "$OUT_DEB"
