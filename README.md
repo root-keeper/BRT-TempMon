@@ -8,13 +8,13 @@ Linux desktops and uses a private **Magpie** backend for hardware telemetry. An
 experimental Windows implementation is preserved alongside it.
 
 The application runs unprivileged, keeps telemetry processing local, and displays
-unavailable sensors explicitly as `N/A` instead of silently substituting zero.
+unavailable readings as `N/A` in English or `н/д` in Russian.
 
 ## What's new in Linux 2.0.1
 
 Switch languages without restarting TempMon. This update also fixes disk detail
 visibility, SMART labels, missing readings, shutdown and Debian autostart.
-See the [changelog](CHANGELOG.md) for details.
+See the [release notes](RELEASE_NOTES_2.0.1.md) and [changelog](CHANGELOG.md).
 
 ### Language
 
@@ -26,27 +26,37 @@ default to the system language. TempMon saves the choice in
 
 ### Install or upgrade on Debian (amd64)
 
-Download the package for your Debian release and the matching SHA256SUMS.
-Run the command for your system in the download directory.
+Check `/etc/os-release` for the Debian codename and run `dpkg --print-architecture`.
+These packages support **amd64**. From the [GitHub releases](https://github.com/root-keeper/BRT-TempMon/releases),
+download **one** 2.0.1 DEB for your system and the accompanying `SHA256SUMS`.
+The two builds have the same package name and version (`tempmon` 2.0.1-1)
+but contain separately compiled Magpie executables.
+
+If upgrading, quit TempMon from the tray first. Your 2.0.0 settings are preserved.
+Run the matching commands in your download directory.
 
 **Debian 13 (Trixie)**
 
 ```bash
-grep ' tempmon_2.0.1_amd64_debian13.deb$' SHA256SUMS | sha256sum -c - &&
+grep -F '  tempmon_2.0.1_amd64_debian13.deb' SHA256SUMS | sha256sum -c - &&
     sudo apt install ./tempmon_2.0.1_amd64_debian13.deb
 ```
 
 **Debian 14 (Forky)**
 
 ```bash
-grep ' tempmon_2.0.1_amd64_debian14.deb$' SHA256SUMS | sha256sum -c - &&
+grep -F '  tempmon_2.0.1_amd64_debian14.deb' SHA256SUMS | sha256sum -c - &&
     sudo apt install ./tempmon_2.0.1_amd64_debian14.deb
 ```
 
-Quit the old instance from the tray, then launch **BRT™ TempMon** from
-the application menu or run `tempmon` as your regular user. To repair an
+Launch **BRT™ TempMon** from
+the application menu or run `tempmon` as your regular user. Use `tempmon --minimized`
+to start in the tray. To repair an
 autostart entry created by the 2.0.0 Debian package, disable autostart in
 Settings, save, then enable it again.
+
+To uninstall, disable autostart, quit TempMon and run `sudo apt remove tempmon`.
+Your personal settings remain in the XDG configuration directory.
 
 ## Real-world use case
 
@@ -60,7 +70,7 @@ problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.c
 
 - **System tray:** HiDPI three-circle gradient indicator (`C` CPU, `G` GPU, `R` RAM),
   compact tooltip, and over-temperature / RAM threshold notifications.
-- **CPU:** model, total and kernel load, per-thread load and frequency, package and
+- **CPU:** model, total load, per-thread load and frequency, package and
   per-core temperatures, RAPL power, throttling status, voltage (when exposed by
   hwmon), and frequency governor/driver profile.
 - **GPU:** Intel Xe extended telemetry plus AMD / NVIDIA / i915 support through
@@ -82,6 +92,37 @@ problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.c
   on a private NNG IPC socket, automatically restarts it after a crash, and can run
   simultaneously with Mission Center without sharing its sockets or processes.
 
+### SMART and drive information
+
+Expand **Drives → Details** and click **SMART** next to a drive. The button
+appears when Magpie reports a SMART interface. The available data depends on
+UDisks2, device support, permissions and any USB bridge. TempMon uses the
+bundled Magpie backend and does not require smartmontools.
+
+- **NVMe** can report percentage used, available spare, host reads and writes,
+  power cycles, unsafe shutdowns and media errors. Percentage used is a vendor
+  estimate of endurance consumed. It can exceed 100% and does not predict failure.
+- **ATA** shows normalized attributes and interpreted values with units where
+  available. An unknown unit gives an unavailable reading.
+- The self-test result describes the last test. It does not establish overall
+  drive health. TempMon never starts a self-test.
+
+### Known limitations and testing
+
+- Sensor coverage varies by hardware, driver and permissions. Extended GPU
+  details are specific to Intel `xe`. On multi-GPU systems the tray and GPU
+  temperature alerts use the first GPU in the list.
+- A desktop with a working system tray is needed for tray controls. While
+  Magpie is unavailable, the tray may retain the last readings. Check the
+  connection status in the main window.
+- Both Debian packages were tested in containers with Qt offscreen. The
+  2.0.1 desktop check used KDE Plasma on Wayland on one Forky system, including
+  a real NVMe SMART request. ATA SMART and other GPU combinations were tested
+  with synthetic data. A fresh Plasma login and desktop notification delivery
+  were not tested.
+- The [Mission Center comparisons and resource measurements](TESTS.md) were
+  recorded for **2.0.0**. No comparative benchmarks were run for 2.0.1.
+
 ### Windows 2.0.0 (experimental)
 
 Two original Windows tray implementations are kept in the repository:
@@ -92,7 +133,7 @@ Two original Windows tray implementations are kept in the repository:
   the bundled `LibreHardwareMonitorLib.dll` in-process through pythonnet.
 
 The Windows code and runtime assemblies are preserved for reference and future
-work, but are not verified as part of this reissue. See
+work, but are not tested for Linux 2.0.1. See
 [WINDOWS_LHM.md](WINDOWS_LHM.md).
 
 ## Architecture
@@ -120,7 +161,7 @@ For details, see:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — components, IPC, collector boundaries, relocatability
 - [METRICS.md](METRICS.md) — metric sources, units and fallbacks
-- [TESTS.md](TESTS.md) — benchmark and reliability results with raw data
+- [TESTS.md](TESTS.md) — **2.0.0** benchmarks and reliability results with raw data
 - [WINDOWS_LHM.md](WINDOWS_LHM.md) — experimental Windows implementation and LibreHardwareMonitor
 
 ## Project layout
@@ -143,9 +184,9 @@ them from the pinned inputs as described below.
 
 ### Linux
 
-Tested on Debian GNU/Linux 14 (Forky), KDE Plasma 6 Wayland, Intel Core i5-10400F
-and Intel Arc B580 (`xe`). Other modern Linux distributions with equivalent
-packages and kernel interfaces should work.
+The packaged targets are Debian 13 (Trixie) and Debian 14 (Forky) on amd64.
+Other Linux distributions require equivalent libraries and kernel interfaces
+and have not been verified for 2.0.1.
 
 Runtime packages for running from source on Debian 13 and 14:
 
@@ -206,6 +247,10 @@ pinned nvtop source tarball (verified against its SHA-256 in
 
 ### User-level installation (no root)
 
+After building Magpie, choose one installation command below. The desktop
+entries point to this checkout, so keep it in place. The uninstall commands
+apply only to this user-level integration.
+
 ```bash
 ./install_linux.sh              # application menu entry and icon
 ./install_linux.sh --autostart  # also enable KDE Plasma autostart (--minimized)
@@ -260,9 +305,8 @@ Magpie executable. Python, Qt6, Protobuf, and NNG stay explicit:
 `libdrm2` stays explicit as well: Magpie reaches DRM through `libgbm1` and does
 not link `libdrm.so.2` directly.
 
-AppImage, RPM, ARM64, and Windows are not selected. The workflow does not
-publish a GitHub Release. It installs the package, checks that the staged files
-are present, removes the package, and does not launch the GUI.
+AppImage, RPM, ARM64, and Windows are not selected. Publishing is disabled. The 2.0.1 packages were built and tested locally
+using separate rootless Podman environments.
 
 ### Rebuilding generated files
 
