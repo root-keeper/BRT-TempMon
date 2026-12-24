@@ -28,12 +28,9 @@ done
 mkdir -p "$ROOT_DIR/dist"
 WORK="$(mktemp -d "$ROOT_DIR/dist/pkg.XXXXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
-STAGE="$WORK/root"
+STAGE="$WORK/debian/tempmon"
 mkdir "$WORK/debian"
 printf 'Source: tempmon\nPackage: tempmon\nArchitecture: any\nDescription: TempMon\n' > "$WORK/debian/control"
-SHLIBS="$(cd "$WORK" && dpkg-shlibdeps -O "$ROOT_DIR/bin/tempmon-magpie")"
-SHLIBS="${SHLIBS#shlibs:Depends=}"
-test -n "$SHLIBS"
 # ctypes loads NNG at runtime. Forky also supports upgrades from libnng1.
 NNG_DEP=libnng1
 if [ "$(dpkg-query -W -f='${db:Status-Status}' libnng2 2>/dev/null || true)" = installed ]; then
@@ -50,7 +47,7 @@ mkdir -p \
 chmod 0755 "$STAGE" "$STAGE/DEBIAN" "$STAGE/usr" "$STAGE/usr/bin" "$STAGE/usr/lib" "$STAGE/usr/lib/tempmon" "$STAGE/usr/share" "$STAGE/usr/share/tempmon" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons" "$STAGE/usr/share/icons/hicolor" "$STAGE/usr/share/icons/hicolor/scalable" "$STAGE/usr/share/icons/hicolor/scalable/apps" "$STAGE/usr/share/doc" "$STAGE/usr/share/doc/tempmon"
 
 # Copy Python package (excluding __pycache__)
-rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT_DIR/tempmon" "$STAGE/usr/lib/tempmon/"
+rsync -a --chmod=F644 --exclude '__pycache__' --exclude '*.pyc' "$ROOT_DIR/tempmon" "$STAGE/usr/lib/tempmon/"
 install -m 755 "$ROOT_DIR/tempmon_linux.py" "$STAGE/usr/lib/tempmon/tempmon_linux.py"
 install -m 755 "$ROOT_DIR/bin/tempmon-magpie" "$STAGE/usr/lib/tempmon/tempmon-magpie"
 
@@ -107,6 +104,9 @@ Comment: Third-party components retain their original licenses and copyrights;
  directory.
 EOF
 
+SHLIBS="$(cd "$WORK" && dpkg-shlibdeps -O debian/tempmon/usr/lib/tempmon/tempmon-magpie)"
+SHLIBS="${SHLIBS#shlibs:Depends=}"
+test -n "$SHLIBS"
 INSTALLED_KB=$(du -sk "$STAGE" | awk '{print $1}')
 
 cat > "$STAGE/DEBIAN/control" <<EOF
