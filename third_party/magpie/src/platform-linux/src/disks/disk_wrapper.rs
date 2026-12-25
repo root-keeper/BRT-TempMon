@@ -207,7 +207,7 @@ pub struct DiskWrapper {
     stream_listeners: StreamListener,
 
     pub disk: Disk,
-    pub stats: Stats,
+    pub stats: Option<Stats>,
 }
 
 impl DiskWrapper {
@@ -318,7 +318,7 @@ impl DiskWrapper {
             .join(blocks);
 
         self.disk = self.create_disk_obj().await;
-        self.stats = self.create_stats();
+
     }
 
     async fn get_filesystem_for_partition(
@@ -753,18 +753,6 @@ impl DiskWrapper {
         .filter(|&v| v != 0)
     }
 
-    pub fn create_stats(&self) -> Stats {
-        Stats::load(&self.disk_id)
-    }
-
-    pub fn update_stats(&mut self) {
-        let mut new_stats = self.create_stats();
-
-        new_stats.update(&self.stats, &mut self.disk);
-
-        self.stats = new_stats;
-    }
-
     pub fn update_partitions(&mut self, mount_info: &HashMap<String, Vec<MountInfo>>) {
         self.disk.partitions.clear();
 
@@ -811,6 +799,7 @@ impl DiskWrapper {
 
     pub async fn create_disk_obj(&mut self) -> Disk {
         Disk {
+            io_sample: None,
             id: self.disk_id.clone(),
             model: util::model(&self.disk_id),
             kind: util::kind(&self.disk_id, self.drive_proxy.as_ref())

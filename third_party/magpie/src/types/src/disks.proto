@@ -43,7 +43,20 @@ message SMARTInterface {
   }
 }
 
+// Totals 11 and 13 are from this same stat read only when valid.
+message IoSample {
+  optional bool valid = 1;
+  optional uint64 monotonic_ns = 2;
+  optional uint64 boottime_ns = 3;
+  optional uint64 diskseq = 4;
+  optional uint64 io_ticks_ms = 5;
+  optional string dev = 6;
+  optional bool leaf = 7;
+  optional bool rates_valid = 8;
+}
+
 message Disk {
+  optional IoSample io_sample = 21;
   required string id = 1;
   optional string model = 2;
   optional DiskKind kind = 3;
@@ -168,6 +181,11 @@ message DisksRequest {
 message DisksResponse {
   message DiskList {
     repeated Disk disks = 1;
+    optional bool complete = 2;
+    optional uint64 sequence = 3;
+    optional string backend_id = 4;
+    optional string boot_id = 5;
+    optional uint64 started_ns = 6;
   }
 
   message OptionalSmartData {

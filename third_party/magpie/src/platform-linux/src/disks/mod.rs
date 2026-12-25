@@ -18,12 +18,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use phf::phf_set;
 use uucore::fsext::read_fs_list;
 
-use magpie_platform::disks::Disk;
+use magpie_platform::disks::{DiskList, IoSample};
 
 use crate::disks::disk_wrapper::DiskWrapper;
 use crate::{async_runtime, sync, system_bus};
@@ -32,8 +32,8 @@ pub use manager::DisksManager;
 
 mod disk_wrapper;
 mod manager;
-mod smart_data;
 mod passive;
+mod smart_data;
 mod stats;
 mod util;
 
@@ -50,11 +50,9 @@ static IGNORED_DISK_PREFIXES: phf::Set<&'static str> = phf_set! {
 };
 
 pub struct DisksCache {
-    ignored: HashSet<String>,
-
     udisks2: Option<udisks2::Client>,
 
-    disks: Vec<Disk>,
+    list: DiskList,
     disk_wrappers: HashMap<String, DiskWrapper>,
 }
 
@@ -63,14 +61,27 @@ impl magpie_platform::disks::DisksCache for DisksCache {
     where
         Self: Sized,
     {
+        let read_id = |file| {
+            std::fs::read_to_string(file)
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        let list = DiskList {
+            complete: Some(false),
+            sequence: Some(0),
+            backend_id: read_id("/proc/sys/kernel/random/uuid"),
+            boot_id: read_id("/proc/sys/kernel/random/boot_id"),
+            ..Default::default()
+        };
         let bus = match system_bus().filter(|bus| !PASSIVE || passive::running(bus)) {
             Some(bus) => bus.clone(),
             None => {
                 log::debug!("System bus or active UDisks service unavailable");
                 return Self {
-                    ignored: HashSet::new(),
+                    list,
                     udisks2: None,
-                    disks: Default::default(),
+
                     disk_wrappers: HashMap::new(),
                 };
             }
@@ -86,14 +97,17 @@ impl magpie_platform::disks::DisksCache for DisksCache {
         };
 
         Self {
-            ignored: HashSet::new(),
+            list,
             udisks2,
-            disks: Default::default(),
+
             disk_wrappers: HashMap::new(),
         }
     }
 
     fn refresh(&mut self) {
+        self.list.complete = Some(false);
+        self.list.started_ns = stats::clock(libc::CLOCK_MONOTONIC);
+        self.list.sequence = self.list.sequence.and_then(|n| n.checked_add(1));
         let udisks2 = self.udisks2.as_ref();
         let rt = async_runtime();
 
@@ -126,23 +140,27 @@ impl magpie_platform::disks::DisksCache for DisksCache {
 
         let mut new_wrappers: HashMap<_, _> = Default::default();
 
-        'outer: for entry in dir.filter_map(Result::ok) {
+        let sys = std::path::Path::new("/sys");
+        for entry in dir {
+            let Ok(entry) = entry else { return };
             let file_name = entry.file_name();
-            let disk_id = file_name.to_string_lossy();
-            let disk_id = disk_id.as_ref();
-
-            if self.ignored.contains(disk_id) {
+            let Some(disk_id) = file_name.to_str() else {
+                return;
+            };
+            if IGNORED_DISK_PREFIXES
+                .iter()
+                .any(|prefix| disk_id.starts_with(prefix))
+            {
                 continue;
             }
 
-            for i in 2..=disk_id.len().min(4) {
-                if IGNORED_DISK_PREFIXES.contains(&disk_id[..i]) {
-                    self.ignored.insert(disk_id.to_string());
-                    continue 'outer;
-                }
-            }
-
-            let mut disk_wrapper = match self.disk_wrappers.remove(disk_id) {
+            let path = entry.path();
+            let diskseq = stats::generation(&path);
+            let mut disk_wrapper = match self
+                .disk_wrappers
+                .remove(disk_id)
+                .filter(|w| w.disk.io_sample.as_ref().and_then(|io| io.diskseq) == diskseq)
+            {
                 Some(d) => d,
                 None => {
                     if let Some((udisks2, object)) = udisks2
@@ -154,15 +172,13 @@ impl magpie_platform::disks::DisksCache for DisksCache {
                         let mut wrapper = DiskWrapper::default();
                         wrapper.disk_id = disk_id.to_owned();
                         wrapper.disk = sync!(rt, wrapper.create_disk_obj());
-                        wrapper.stats = wrapper.create_stats();
+
                         wrapper
                     } else {
                         continue;
                     }
                 }
             };
-
-            disk_wrapper.update_stats();
 
             sync!(rt, disk_wrapper.update_disk_obj(udisks2));
 
@@ -172,20 +188,33 @@ impl magpie_platform::disks::DisksCache for DisksCache {
                 disk_wrapper.update_partitions(fs_list);
             }
 
+            let dev = stats::leaf(sys, &path);
+            let io = IoSample {
+                diskseq,
+                leaf: Some(dev.is_some()),
+                dev,
+                ..Default::default()
+            };
+            stats::Stats::sample(&path, &mut disk_wrapper.disk, &mut disk_wrapper.stats, io);
+            // Never publish mixed metadata and counters. Keep the last complete list.
+            if stats::generation(&path) != diskseq || !path.exists() {
+                return;
+            }
             new_wrappers.insert(disk_id.to_string(), disk_wrapper);
         }
 
         self.disk_wrappers = new_wrappers;
 
-        self.disks = self
+        self.list.complete = Some(true);
+        self.list.disks = self
             .disk_wrappers
             .values()
             .map(|v| v.disk.clone())
             .collect();
     }
 
-    fn cached_entries(&self) -> &[Disk] {
-        &self.disks
+    fn snapshot(&self) -> DiskList {
+        self.list.clone()
     }
 }
 

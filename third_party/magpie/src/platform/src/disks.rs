@@ -27,6 +27,7 @@ use crate::processes::Process;
 
 pub type DiskKind = types::disks::DiskKind;
 pub type DiskSmartInterfaceKind = types::disks::smart_interface::Kind;
+pub type IoSample = types::disks::IoSample;
 pub type Disk = types::disks::Disk;
 pub type PartitionInfo = types::disks::PartitionInfo;
 pub type DiskSmartTestResult = types::disks::smart_data::TestResult;
@@ -54,7 +55,7 @@ pub trait DisksCache {
         Self: Sized;
 
     fn refresh(&mut self);
-    fn cached_entries(&self) -> &[Disk];
+    fn snapshot(&self) -> DiskList;
 }
 
 pub trait DisksManager {
@@ -77,7 +78,7 @@ where
 {
     pub(crate) disks: Mutex<DC>,
     pub(crate) disk_manager: DM,
-    pub(crate) local_cache: Mutex<Vec<Disk>>,
+    pub(crate) local_cache: Mutex<DiskList>,
     refreshing: AtomicBool,
 }
 
@@ -100,7 +101,7 @@ where
         Self {
             disks: Mutex::new(DC::new()),
             disk_manager: DM::new(),
-            local_cache: Mutex::new(Vec::new()),
+            local_cache: Mutex::new(DiskList::default()),
             refreshing: AtomicBool::new(false),
         }
     }
@@ -108,7 +109,7 @@ where
     pub fn refresh(&self) {
         let mut disks = self.disks.lock();
         disks.refresh();
-        *self.local_cache.lock() = disks.cached_entries().to_vec();
+        *self.local_cache.lock() = disks.snapshot();
     }
 
     pub fn refresh_async(&'static self, thread_pool: &ThreadPool) {

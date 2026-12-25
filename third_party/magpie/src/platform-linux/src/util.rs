@@ -66,15 +66,6 @@ pub fn async_runtime() -> &'static tokio::runtime::Handle {
     })
 }
 
-pub fn beginning_of_time() -> std::time::Instant {
-    unsafe {
-        std::mem::transmute(libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        })
-    }
-}
-
 pub fn cpu_count() -> usize {
     static CPU_COUNT: OnceLock<usize> = OnceLock::new();
 

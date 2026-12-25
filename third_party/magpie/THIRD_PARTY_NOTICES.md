@@ -11,6 +11,8 @@ open-source projects:
 - **Full license text:** See `src/COPYING`
 - **Local modifications:** Optional `--minimal-warmup` CLI flag (`third_party/magpie/patches/0001-minimal-warmup-flag.patch`) to skip initial warm-up of unused subsystems (apps, services, network, batteries, processes) when invoked by BRT™ TempMon.
 - **TempMon storage profile** ([patch](patches/0002-tempmon-storage.patch), 2026-12-25).
+  This cumulative patch also adds validated block I/O samples, generation checks
+  and optional proto2 fields for session statistics.
   The vendored binary enables the Cargo feature `tempmon-storage` by default.
   It uses cached UDisks temperatures and kernel mount metadata, skips filesystem
   usage queries and avoids a disk refresh after manual SMART requests.

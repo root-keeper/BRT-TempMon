@@ -262,7 +262,7 @@ where
         self.cpu.local_cache.lock().clone()
     }
 
-    pub fn disks(&self) -> Vec<types::disks::Disk> {
+    pub fn disks(&self) -> crate::disks::DiskList {
         self.disks.local_cache.lock().clone()
     }
 

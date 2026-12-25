@@ -23,7 +23,7 @@ use std::time::Instant;
 use prost::Message;
 
 use magpie_platform::disks::{
-    DiskList, DiskOptionalSmartData, DisksRequestKind, DisksResponse, DisksResponseError,
+    DiskOptionalSmartData, DisksRequestKind, DisksResponse, DisksResponseError,
     DisksResponseErrorKind, DisksResponseKind,
 };
 use magpie_platform::ipc::{Response, ResponseBody};
@@ -48,7 +48,7 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
             let disks = cache.disks();
             Response {
                 body: Some(ResponseBody::Disks(DisksResponse {
-                    response: Some(DisksResponseKind::Disks(DiskList { disks })),
+                    response: Some(DisksResponseKind::Disks(disks)),
                 })),
             }
         }
