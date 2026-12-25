@@ -94,9 +94,12 @@ read **only** fields that are absent from Magpie:
    - additional `xe` temperatures (`vram`, `mctrl`, `pcie`, max `vram_ch_*`),
      separate card (`energy1_input`) and GPU-chip (`energy2_input`) power, `gt0`/`gt1`
      frequencies and C-states, throttle flags, and `pwm1`.
-3. `DiskExtraCollector` — only passive sysfs properties (`queue/rotational` and
-   additional NVMe `hwmon` temperature sensors as a fallback). It never invokes
-   `smartctl` and no background SMART calls.
+3. `DiskExtraCollector` reads only `queue/rotational`. The bundled Magpie
+   binary enables the Cargo feature `tempmon-storage` by default, including
+   during warmup. It reads cached UDisks temperatures and resolves the root
+   device from mountinfo and sysfs. Partition usage is omitted. Manual SMART
+   requests no longer schedule another disk refresh. A previously built
+   Magpie executable retains its original polling behavior.
 
 ## 5. Relocatability
 

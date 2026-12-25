@@ -59,10 +59,9 @@ while `/sys/block/zram*/mm_stat` is already in bytes).
 
 | Metric | Source | Units | Notes |
 | :--- | :--- | :--- | :--- |
-| Disk list, model, type, capacity, system disk | Magpie (`Disk`) | — | Hot-plug discovery via `/sys/block` + `UDisks2` |
-| R/W throughput, busy %, response time | Magpie (`rx_speed_bytes_ps`, `tx_speed_bytes_ps`, `busy_percent`, `response_time_ms`) | MiB/s, %, ms | From `/sys/block/*/stat`; does not touch the HDD spindle |
-| Temperature | Magpie (`temperature_milli_k / 1000 - 273.15`), passive `DiskExtraCollector` fallback | °C | NVMe from `hwmon`; ATA from cached UDisks2 `SmartTemperature` property |
-| Additional NVMe sensors (`Sensor 1`, `Sensor 2`) | `DiskExtraCollector` (`/sys/block/<id>/device/hwmon*/temp*_input`) | °C | Passive `hwmon` reads only |
+| Disk list, model, type, capacity, system disk | Magpie (`Disk`) | — | Discovery via `/sys/block`, optional UDisks2 metadata, system marker from mountinfo and sysfs |
+| R/W throughput, busy %, response time | Magpie (`rx_speed_bytes_ps`, `tx_speed_bytes_ps`, `busy_percent`, `response_time_ms`) | MiB/s, %, ms | Kernel block counters from `/sys/block/*/stat` |
+| Temperature | Magpie (`temperature_milli_k / 1000 - 273.15`) | °C | Cached UDisks2 ATA or NVMe SmartTemperature. Missing values show N/A. No direct disk hwmon fallback in the TempMon build |
 | SMART attributes and last self-test | Magpie (`DisksRequest.smart`) | — | **Strictly on user click** of the `SMART` button, never polled in the background |
 
 ATA values are interpreted using the units reported by UDisks. An unknown

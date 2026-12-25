@@ -109,6 +109,6 @@ Mission Center (in tray mode it totals `2.25%` CPU, with the GUI near `0.50%`).
 | BRT™ TempMon and Mission Center running simultaneously | **PASS** | Both GUIs and both Magpie backends ran in parallel on independent IPC sockets without conflicts. |
 | Automatic recovery after Magpie crash (`SIGKILL`) | **PASS** | After killing `tempmon-magpie`, the GUI automatically started a new instance and continued updating without crashing. |
 | Child process cleanup on exit | **PASS** | After closing both windowed and tray modes, no `tempmon-magpie` processes remained (`clean_exit_after_open=true`, `clean_exit_after_tray=true`). |
-| No HDD wake-up (`sda`) | **PASS** | `/sys/block/sda/stat` before and after all five scenarios was identical (no extra read/write operations). |
+| Unchanged block counters (`sda`) | **PASS** | `/sys/block/sda/stat` before and after all five scenarios was identical (no extra recorded block reads or writes). This does not establish spindle power state. |
 | Windows implementation preserved | **PASS** | `windows-portable/`, `tray_monitor.pyw` and `LibreHardwareMonitorLib.dll` correspond to the original Windows source set (except for the documented portable path/license repairs). |
 | Offline Magpie and DEB build reproducibility | **PASS** | `MAGPIE_OFFLINE=1 scripts/build_magpie.sh` rebuilt the binary from cached pinned inputs; `dist/tempmon_2.0.0_amd64.deb` was built and checked with `dpkg-deb`. |

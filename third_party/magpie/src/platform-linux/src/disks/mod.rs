@@ -33,8 +33,11 @@ pub use manager::DisksManager;
 mod disk_wrapper;
 mod manager;
 mod smart_data;
+mod passive;
 mod stats;
 mod util;
+
+const PASSIVE: bool = cfg!(feature = "tempmon-storage");
 
 static IGNORED_DISK_PREFIXES: phf::Set<&'static str> = phf_set! {
     "loop",
@@ -60,10 +63,10 @@ impl magpie_platform::disks::DisksCache for DisksCache {
     where
         Self: Sized,
     {
-        let bus = match system_bus() {
+        let bus = match system_bus().filter(|bus| !PASSIVE || passive::running(bus)) {
             Some(bus) => bus.clone(),
             None => {
-                log::warn!("Failed to connect to system bus");
+                log::debug!("System bus or active UDisks service unavailable");
                 return Self {
                     ignored: HashSet::new(),
                     udisks2: None,
@@ -102,8 +105,10 @@ impl magpie_platform::disks::DisksCache for DisksCache {
             }
         };
 
-        // we could in theory re-implement read_fs_list here
-        let fs_list = read_fs_list().ok().map(|mut mis| {
+        // Warmup and subsequent refreshes use exactly the same policy.
+        let roots = PASSIVE.then(passive::system_disks);
+        let mounts = (!PASSIVE).then(read_fs_list).and_then(Result::ok);
+        let fs_list = mounts.map(|mut mis| {
             let mut fs_list: HashMap<String, Vec<_>> = HashMap::with_capacity(mis.len());
             for mi in mis
                 .drain(..)
@@ -144,6 +149,13 @@ impl magpie_platform::disks::DisksCache for DisksCache {
                         .and_then(|client| util::object(client, disk_id).map(|obj| (client, obj)))
                     {
                         sync!(rt, DiskWrapper::new(disk_id, udisks2, object))
+                    } else if PASSIVE {
+                        // Do not start UDisks just to list block devices.
+                        let mut wrapper = DiskWrapper::default();
+                        wrapper.disk_id = disk_id.to_owned();
+                        wrapper.disk = sync!(rt, wrapper.create_disk_obj());
+                        wrapper.stats = wrapper.create_stats();
+                        wrapper
                     } else {
                         continue;
                     }
@@ -154,7 +166,9 @@ impl magpie_platform::disks::DisksCache for DisksCache {
 
             sync!(rt, disk_wrapper.update_disk_obj(udisks2));
 
-            if let Some(fs_list) = fs_list.as_ref() {
+            if let Some(roots) = &roots {
+                disk_wrapper.disk.is_system = roots.contains(disk_id);
+            } else if let Some(fs_list) = fs_list.as_ref() {
                 disk_wrapper.update_partitions(fs_list);
             }
 

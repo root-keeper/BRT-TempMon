@@ -30,6 +30,10 @@ use magpie_platform::ipc::{Response, ResponseBody};
 
 use crate::{data_cache, nng};
 
+fn refresh_after(kind: Option<&DisksRequestKind>) -> bool {
+    !cfg!(feature = "tempmon-storage") || !matches!(kind, Some(DisksRequestKind::Smart(_)))
+}
+
 pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
     let start = Instant::now();
 
@@ -37,6 +41,7 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
 
     let dbg_request_name;
 
+    let refresh = refresh_after(kind.as_ref());
     let response = match kind {
         Some(DisksRequestKind::Disks(..)) => {
             dbg_request_name = "Disks";
@@ -97,7 +102,17 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
         start.elapsed()
     );
 
-    cache.refresh_disks_async();
+    if refresh {
+        cache.refresh_disks_async();
+    }
 
     buffer
+}
+
+#[cfg(all(test, feature = "tempmon-storage"))]
+#[test]
+fn storage_refresh_policy() {
+    assert!(refresh_after(Some(&DisksRequestKind::Disks(Default::default()))));
+    assert!(refresh_after(Some(&DisksRequestKind::Eject(Default::default()))));
+    assert!(!refresh_after(Some(&DisksRequestKind::Smart(Default::default()))));
 }

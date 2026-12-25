@@ -18,6 +18,7 @@
     }
   },
   "local_patches": [
-    "patches/0001-minimal-warmup-flag.patch"
+    "patches/0001-minimal-warmup-flag.patch",
+    "patches/0002-tempmon-storage.patch"
   ]
 }

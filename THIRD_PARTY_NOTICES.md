@@ -14,6 +14,10 @@ components from the following open-source projects.
   ([patch](third_party/magpie/patches/0001-minimal-warmup-flag.patch)) to skip
   startup warm-up of unused subsystems (apps, services, network, batteries,
   processes) when invoked by BRT™ TempMon.
+- **TempMon storage profile** ([patch](third_party/magpie/patches/0002-tempmon-storage.patch), 2026-12-25).
+  The vendored binary enables the Cargo feature `tempmon-storage` by default.
+  It uses cached UDisks temperatures and kernel mount metadata, skips filesystem
+  usage queries and avoids a disk refresh after manual SMART requests.
 - **Additional details:** [third_party/magpie/THIRD_PARTY_NOTICES.md](third_party/magpie/THIRD_PARTY_NOTICES.md)
 
 ## 2. nvtop (GPU information library, bundled via Magpie)

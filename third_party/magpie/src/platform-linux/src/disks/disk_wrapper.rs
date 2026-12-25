@@ -38,7 +38,7 @@ use zbus::zvariant::OwnedObjectPath;
 use magpie_platform::disks::{Disk, PartitionInfo};
 
 use crate::disks::stats::Stats;
-use crate::disks::util;
+use crate::disks::{passive, util, PASSIVE};
 use crate::util::{read_i64, read_u64, stream_has_contents, MK_TO_0_C};
 
 #[macro_export]
@@ -264,11 +264,13 @@ impl DiskWrapper {
                 }
             }
 
-            let (nvme_namespace, partition_table) =
-                join!(object.nvme_namespace(), object.partition_table());
-
-            self.nvme_namespace = nvme_namespace.ok();
-            self.partition_table = partition_table.ok();
+            if PASSIVE {
+                self.nvme_namespace = object.nvme_namespace().await.ok();
+            } else {
+                let (namespace, table) = join!(object.nvme_namespace(), object.partition_table());
+                self.nvme_namespace = namespace.ok();
+                self.partition_table = table.ok();
+            }
 
             // Determine if this is a system disk
             self.is_system = false; //util::is_system(&self.disk_id, rt, &self.filesystems);
@@ -337,6 +339,9 @@ impl DiskWrapper {
     }
 
     async fn load_partition_groups(&mut self, udisks2: &Client) -> Option<Vec<PartitionGrouper>> {
+        if PASSIVE {
+            return None;
+        }
         // already inited and no cheap way to look for changes, so we just wont.
         if !self.partition_groups.is_empty()
             && self
@@ -569,6 +574,12 @@ impl DiskWrapper {
     async fn initialize_nvme_listeners(&self) -> StreamListener {
         let mut out = StreamListener::default();
 
+        if PASSIVE {
+            if let Some(controller) = &self.nvme_controller {
+                // Start zbus's lazy property cache, including PropertiesChanged.
+                drop(controller.receive_smart_temperature_changed().await);
+            }
+        }
         if let Some(nvme_namespace) = self.nvme_namespace.as_ref() {
             out.nvme_wwn_change_stream = Some(nvme_namespace.receive_wwn_changed().await);
         }
@@ -643,6 +654,9 @@ impl DiskWrapper {
     }
 
     pub async fn get_formatted_bytes(&mut self) -> Option<u64> {
+        if PASSIVE {
+            return None;
+        }
         let mut out = 0;
 
         for partition_group in self
@@ -687,6 +701,21 @@ impl DiskWrapper {
     }
 
     pub async fn get_temperature(&mut self) -> Option<u32> {
+        if PASSIVE {
+            let ata = self.drive_ata
+                .as_ref()
+                .and_then(|p| p.cached_smart_temperature().ok().flatten());
+            let nvme = self.nvme_controller
+                .as_ref()
+                .and_then(|p| p.cached_smart_temperature().ok().flatten());
+            return passive::temperature(ata, nvme);
+        }
+        self.probe_temperature().await
+    }
+
+    async fn probe_temperature(&mut self) -> Option<u32> {
+        #[cfg(test)]
+        assert!(!PASSIVE, "unexpected disk sensor probe");
         let mut hwmon_dirs = ArrayString::<256>::new();
         let device_id = &self.disk_id;
         if let Err(e) = write!(
@@ -831,7 +860,12 @@ impl DiskWrapper {
             return None;
         }
 
-        read_u64(size_file.as_str(), "disk size").filter(|&cap| cap != 0)
+        let sectors = read_u64(size_file.as_str(), "disk size").filter(|&cap| cap != 0)?;
+        if PASSIVE {
+            sectors.checked_mul(512)
+        } else {
+            Some(sectors)
+        }
     }
 
     async fn get_ejectable(&mut self) -> bool {

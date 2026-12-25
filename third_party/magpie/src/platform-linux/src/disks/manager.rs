@@ -47,7 +47,9 @@ impl magpie_platform::disks::DisksManager for DisksManager {
     where
         Self: Sized,
     {
-        let bus = match system_bus() {
+        let bus = match system_bus()
+            .filter(|bus| !super::PASSIVE || super::passive::running(bus))
+        {
             Some(bus) => bus.clone(),
             None => return Self { udisks2: None },
         };
@@ -154,6 +156,9 @@ impl magpie_platform::disks::DisksManager for DisksManager {
     }
 
     fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
+        if super::PASSIVE && !system_bus().is_some_and(super::passive::running) {
+            return None;
+        }
         let udisks2 = match &self.udisks2 {
             Some(udisks2) => udisks2,
             None => {
