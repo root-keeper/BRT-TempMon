@@ -6,9 +6,11 @@ import logging
 import math
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 
 from tempmon.collectors import CpuExtraCollector, DiskExtraCollector, GpuExtraCollector
+from tempmon.disk_stats import Sessions
 from tempmon.magpie_client import MagpieClient, MagpieError
 from tempmon.models import (
     CpuSnapshot,
@@ -127,7 +129,7 @@ class TelemetryHistory:
         for stale in set(self.disk_busy.keys()) - active_disks:
             del self.disk_busy[stale]
         for disk in snap.disks:
-            if disk.busy_pct is not None:
+            if not disk.io_stale and disk.busy_pct is not None:
                 self.disk_busy.setdefault(disk.disk_id, deque(maxlen=self.maxlen)).append(
                     disk.busy_pct
                 )
@@ -157,6 +159,8 @@ class TelemetryWorker(QtCore.QObject):
         self._client: MagpieClient | None = None
         self._cpu_extra = CpuExtraCollector()
         self._gpu_extra = GpuExtraCollector()
+        self.sessions = Sessions()
+        self._disk_rows: list[DiskSnapshot] = []
         self._disk_extra = DiskExtraCollector()
         self._gpu_hwmon_cache: dict[str, int | None] = {}
         self._proc_name_cache: dict[int, tuple[float, str]] = {}
@@ -277,6 +281,10 @@ class TelemetryWorker(QtCore.QObject):
             }
         return name
 
+    @Slot(object, object)
+    def reset_statistics(self, key, barrier):
+        self.sessions.reset(key, barrier)
+
     @Slot()
     def _poll_once(self) -> None:
         if self._stopped:
@@ -308,6 +316,7 @@ class TelemetryWorker(QtCore.QObject):
             m_mem = self._client.get_memory()
             m_disks = self._client.get_disks()
         except MagpieError as exc:
+            self.sessions.interrupt()
             self._gpu_extra.reset_missing_baselines(())
             log.debug("Magpie telemetry failed: %s", exc)
             magpie_error = str(exc)
@@ -561,8 +570,17 @@ class TelemetryWorker(QtCore.QObject):
         )
 
         # ── Disks ────────────────────────────────────────────────────────
+        listing = getattr(m_disks, "listing", None)
+        old_names = self.sessions.names.copy()
+        fresh = self.sessions.update(listing, self._interval_ms)
+        for name, key in old_names.items():
+            if self.sessions.names.get(name) != key:
+                self.history.disk_busy.pop(name, None)
         disks: list[DiskSnapshot] = []
-        for md in sorted(m_disks, key=lambda x: (not x.is_system, x.id)):
+        if not fresh:
+            disks = [replace(row, statistics=self.sessions.view(row.disk_id), io_stale=True)
+                     for row in self._disk_rows]
+        for md in sorted(m_disks if fresh else (), key=lambda x: (not x.is_system, x.id)):
             temp_c = (
                 (md.temperature_milli_k / 1000.0) - 273.15
                 if md.HasField("temperature_milli_k") and md.temperature_milli_k > 0
@@ -576,9 +594,13 @@ class TelemetryWorker(QtCore.QObject):
             if md.HasField("smart_interface"):
                 smart_if = "NVMe" if md.smart_interface == disks_pb2.SMARTInterface.NVMe else "ATA"
 
+            rates = not md.HasField("io_sample") or (
+                md.io_sample.valid and md.io_sample.rates_valid
+            )
             disks.append(
                 DiskSnapshot(
                     disk_id=md.id,
+                    statistics=self.sessions.view(md.id),
                     model=md.model.strip() if md.HasField("model") and md.model.strip() else md.id,
                     kind=kind_str,
                     capacity_bytes=int(md.capacity_bytes) if md.capacity_bytes > 0 else None,
@@ -587,10 +609,10 @@ class TelemetryWorker(QtCore.QObject):
                     ejectable=bool(md.ejectable),
                     smart_interface=smart_if,
                     temp_c=temp_c,
-                    busy_pct=_finite(md.busy_percent),
-                    rx_bytes_ps=int(md.rx_speed_bytes_ps),
-                    tx_bytes_ps=int(md.tx_speed_bytes_ps),
-                    response_time_ms=_finite(md.response_time_ms),
+                    busy_pct=_finite(md.busy_percent) if rates else None,
+                    rx_bytes_ps=int(md.rx_speed_bytes_ps) if rates else None,
+                    tx_bytes_ps=int(md.tx_speed_bytes_ps) if rates else None,
+                    response_time_ms=_finite(md.response_time_ms) if rates else None,
                     serial_number=md.serial_number if md.HasField("serial_number") else None,
                     rotation_rate=int(md.rotation_rate)
                     if md.HasField("rotation_rate") and md.rotation_rate > 0
@@ -608,5 +630,6 @@ class TelemetryWorker(QtCore.QObject):
             magpie_restarts=self._client.restart_count,
             magpie_error=magpie_error,
         )
+        self._disk_rows = disks
         self.history.push(snap)
         self.snapshot_ready.emit(snap)

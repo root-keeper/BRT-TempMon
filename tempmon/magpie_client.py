@@ -74,6 +74,13 @@ class MagpieError(RuntimeError):
     """Raised when Magpie IPC or process supervision fails."""
 
 
+class DiskBatch(list):
+    """Keep the original iterable API and its atomic enumeration metadata."""
+    def __init__(self, listing):
+        super().__init__(listing.disks)
+        self.listing = listing
+
+
 class MagpieClient:
     """Manages a private Magpie child process and communicates via NNG + Protobuf."""
 
@@ -317,7 +324,7 @@ class MagpieClient:
         which = resp.disks.WhichOneof("response")
         if which != "disks":
             raise MagpieError(f"Disks error response: {which}")
-        return list(resp.disks.disks.disks)
+        return DiskBatch(resp.disks.disks)
 
     def get_disk_smart(self, disk_id: str) -> disks_pb2.SmartData | None:
         req = ipc_pb2.Request()

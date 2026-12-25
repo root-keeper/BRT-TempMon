@@ -709,3 +709,33 @@ class LinuxTests(unittest.TestCase):
                 self.assertIsNone(gpu_xe_extra._read_float("fan1_input"))
             self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 0)
             self.assertEqual(gpu_xe_extra._read_float("fan1_input"), 1200)
+
+    def test_worker_storage_history_and_loss(self):
+        from test_disk_stats import batch
+        from tempmon.magpie_client import DiskBatch
+
+        w, client, frames = self.polling_worker()
+        w.set_view_flags(False, {}, False, False)
+        w._disk_extra.collect = lambda name: disk_extra.DiskExtraData()
+        client.get_gpus.return_value = {}
+        def poll(n, gen=1):
+            client.get_disks.return_value = DiskBatch(batch(n, ("a", gen, n, n, n)))
+            w._poll_once()
+            return frames[-1].disks[0]
+        poll(1)
+        self.assertTrue(poll(1).io_stale)
+        self.assertEqual(len(w.history.disk_busy["a"]), 1)
+        client.get_disks.side_effect = MagpieError("offline")
+        w._poll_once()
+        client.get_disks.side_effect = None
+        row = poll(2)
+        self.assertEqual(row.statistics.gaps, 1)
+        self.assertIsNone(row.statistics.average)
+        self.assertEqual(poll(3).statistics.average, (1, 1))
+        self.assertEqual(poll(4, 2).statistics.session, (0, 0))
+        self.assertEqual(len(w.history.disk_busy["a"]), 1)
+        client.get_disks.return_value = DiskBatch(batch(5))
+        w._poll_once()
+        self.assertFalse(w.history.disk_busy)
+        client.get_disk_smart.assert_not_called()
+        client.get_fans.assert_not_called()
