@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 from tempmon.i18n import telemetry_label, tr
@@ -20,6 +21,7 @@ from tempmon.models import (
     fmt_watts,
 )
 from tempmon.qt_compat import QtCore, QtWidgets, Signal
+from tempmon.ui.disk_statistics import StatisticsPanel
 from tempmon.ui.sparkline import SparklineWidget
 from tempmon.ui.theme import PaletteTheme
 
@@ -492,6 +494,8 @@ class MemoryCard(CollapsibleCard):
 
 
 class DisksCard(CollapsibleCard):
+    reset_requested = Signal(object, object)
+
     def __init__(
         self,
         on_smart_request: Callable[[str], None],
@@ -499,6 +503,9 @@ class DisksCard(CollapsibleCard):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__("disks", tr("Drives"), expanded=expanded, parent=parent)
+        self._expanded_keys = set()
+        self._barriers = {}
+        self.offline = False
         self._on_smart_request = on_smart_request
         self._rows: dict[str, dict[str, object]] = {}
 
@@ -516,6 +523,7 @@ class DisksCard(CollapsibleCard):
         top = QtWidgets.QHBoxLayout()
         lbl_name = QtWidgets.QLabel(disk_id)
         lbl_name.setObjectName("val")
+        lbl_name.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         lbl_name.setWordWrap(True)
         btn_smart = QtWidgets.QPushButton("SMART")
         btn_smart.setFixedHeight(22)
@@ -534,7 +542,14 @@ class DisksCard(CollapsibleCard):
 
         lay.addLayout(top)
         lay.addWidget(bar)
-        lay.addWidget(lbl_stats)
+        line = QtWidgets.QHBoxLayout()
+        toggle = QtWidgets.QPushButton()
+        toggle.setObjectName("linkbtn")
+        toggle.setCheckable(True)
+        toggle.clicked.connect(lambda checked: self._toggle_stats(disk_id, checked))
+        line.addWidget(lbl_stats, 1)
+        line.addWidget(toggle)
+        lay.addLayout(line)
         lay.addWidget(lbl_extra)
 
         self.body_layout.addWidget(box)
@@ -542,15 +557,66 @@ class DisksCard(CollapsibleCard):
             "box": box,
             "lbl_name": lbl_name,
             "btn_smart": btn_smart,
+            "toggle": toggle,
             "bar": bar,
             "lbl_stats": lbl_stats,
             "lbl_extra": lbl_extra,
         }
 
+    def _toggle_stats(self, name, checked):
+        row = self._rows[name]
+        key = row["key"]
+        if checked:
+            self._expanded_keys.add(key)
+        else:
+            self._expanded_keys.discard(key)
+        self._render_stats(name)
+
+    def _render_stats(self, name):
+        row = self._rows[name]
+        key = row["key"]
+        opened = key in self._expanded_keys
+        row["toggle"].setText(("▾ " if opened else "▸ ") + tr("Statistics"))
+        row["toggle"].setChecked(opened)
+        panel = row.get("panel")
+        if not opened:
+            if panel:
+                panel.hide()
+            return
+        if not panel:
+            panel = row["panel"] = StatisticsPanel()
+            row["box"].layout().addWidget(panel)
+            panel.reset.clicked.connect(lambda: self._confirm_reset(name))
+        stats = row["disk"].statistics
+        pending = bool(stats and stats.epoch < self._barriers.get(key, 0))
+        panel.render(stats, pending, self.offline or row["disk"].io_stale)
+        panel.show()
+
+    def _confirm_reset(self, name):
+        key = self._rows[name]["key"]
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(tr("Statistics"))
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setText(tr("Reset session statistics for {0}? Kernel counters will be kept.", name))
+        ok = box.addButton(tr("Reset"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(tr("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        confirmed = box.clickedButton() == ok
+        box.deleteLater()
+        if confirmed and self._rows.get(name, {}).get("key") == key:
+            barrier = time.monotonic_ns()
+            self._barriers[key] = barrier
+            self.reset_requested.emit(key, barrier)
+            self._render_stats(name)
+
     def update_data(self, disks: list[DiskSnapshot], theme: PaletteTheme) -> None:
         self.lbl_empty.setText(tr("No drives detected"))
         self.lbl_empty.setVisible(len(disks) == 0)
         present_ids = {d.disk_id for d in disks}
+        keys = {d.statistics.key if d.statistics else d.disk_id for d in disks}
+        self._expanded_keys.intersection_update(keys)
+        self._barriers = {k: v for k, v in self._barriers.items() if k in keys}
 
         for stale in list(self._rows.keys()):
             if stale not in present_ids:
@@ -569,6 +635,9 @@ class DisksCard(CollapsibleCard):
                 row = self._create_disk_row(disk.disk_id)
                 self._rows[disk.disk_id] = row
 
+            row["disk"] = disk
+            row["key"] = disk.statistics.key if disk.statistics else disk.disk_id
+            self._render_stats(disk.disk_id)
             lbl_name = row["lbl_name"]
             btn_smart = row["btn_smart"]
             bar = row["bar"]
@@ -598,6 +667,8 @@ class DisksCard(CollapsibleCard):
                 )
             )
 
+            if disk.io_stale or self.offline or (disk.statistics and disk.statistics.stale and disk.statistics.session):
+                lbl_stats.setText(lbl_stats.text() + " · " + tr("Stale data"))
             lbl_extra.setVisible(show_details)  # type: ignore[attr-defined]
             if show_details:
                 parts = []

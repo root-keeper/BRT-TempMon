@@ -192,6 +192,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._req_stop.connect(self._worker.stop_worker)
         self._req_interval.connect(self._worker.set_interval_ms)
         self._req_view_flags.connect(self._worker.set_view_flags)
+        self.disks_card.reset_requested.connect(self._worker.reset_statistics)
         self._req_smart.connect(self._worker.fetch_disk_smart)
 
         self._thread.start()
@@ -316,9 +317,13 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     def _on_snapshot(self, snap: SystemSnapshot) -> None:
         if self._quitting:
             return
+        was_offline = self.disks_card.offline
+        self.disks_card.offline = snap.magpie_error is not None
         self._last_snap = snap
         self._update_status(snap)
         if snap.magpie_error is not None:
+            if not was_offline and self.isVisible() and self.settings.show_disks and self._last_good:
+                self.disks_card.update_data(self._last_good.disks, self._theme)
             self._update_tray()
             return
 

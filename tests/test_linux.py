@@ -739,3 +739,71 @@ class LinuxTests(unittest.TestCase):
         self.assertFalse(w.history.disk_busy)
         client.get_disk_smart.assert_not_called()
         client.get_fans.assert_not_called()
+    def test_disk_statistics_gui(self):
+        from test_disk_stats import batch, M, NS
+        from tempmon.magpie_client import DiskBatch
+
+        win = self.window_with_mock_worker()
+        w, client, frames = self.polling_worker(win._worker)
+        client.get_gpus.return_value = {}
+        w._disk_extra.collect = lambda name: disk_extra.DiskExtraData()
+        w.snapshot_ready.connect(win._on_snapshot)
+        card = win.disks_card
+        card.reset_requested.connect(w.reset_statistics)
+        win.resize(400, 620)
+        win.show()
+
+        def poll(n):
+            client.get_disks.return_value = DiskBatch(batch(
+                n, ("a", 1, n*M, n*M, n), ("b", 2, n*M, 0, 0)))
+            w._poll_once()
+            self.app.processEvents()
+        poll(1)
+        poll(2)
+        a, b = card._rows["a"], card._rows["b"]
+        self.assertNotIn("panel", a)
+        a["toggle"].click()
+        self.assertNotIn("panel", b)
+        p = a["panel"]
+        b["toggle"].click()
+        for lang, label, speed in (("ru", "Чтение", "1 МиБ/с"), ("en", "Read", "1 MiB/s")):
+            for theme in ("light", "dark", "auto"):
+                self.switch(win, lang, theme)
+                self.assertEqual(p.cells[0][1].text(), label)
+                self.assertEqual(p.cells[1][1].objectName(), "val")
+                self.assertEqual(p.cells[4][1].text(), speed)
+                self.assertTrue(p.isVisible())
+                self.assertLessEqual(p.width(), 400)
+        b["toggle"].click()
+        win.hide()
+        with patch.object(p, "render") as hidden:
+            poll(3)
+            hidden.assert_not_called()
+        win.show()
+        self.app.processEvents()
+        self.assertFalse(b["panel"].isVisible())
+        self.assertEqual(p.cells[1][1].text(), "2 MiB")
+
+        def confirm(label):
+            def choose():
+                dialog = self.app.activeModalWidget()
+                next(btn for btn in dialog.buttons() if btn.text() == label).click()
+            QtCore.QTimer.singleShot(0, choose)
+            p.reset.click()
+        confirm("Cancel")
+        self.assertEqual(p.cells[1][1].text(), "2 MiB")
+        with patch("tempmon.ui.cards.time.monotonic_ns", return_value=4*NS):
+            confirm("Reset")
+        old = frames[-1]
+        win._on_snapshot(old)
+        self.assertTrue(p.cells[1][1].isHidden())
+        poll(4)
+        self.assertEqual(p.cells[1][1].text(), "—")
+        poll(5)
+        self.assertEqual(p.cells[1][1].text(), "0 B")
+        self.assertEqual(p.cells[2][1].text(), "5 MiB")
+        self.assertEqual(w.sessions.view("b").session, (4*M, 0))
+        poll(6)
+        self.assertEqual(p.cells[1][1].text(), "1 MiB")
+        self.assertEqual(client.get_disks.call_count, 6)
+        client.get_disk_smart.assert_not_called()

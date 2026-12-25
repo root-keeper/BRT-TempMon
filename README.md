@@ -10,6 +10,30 @@ experimental Windows implementation is preserved alongside it.
 The application runs unprivileged, keeps telemetry processing local, and displays
 unavailable readings as `N/A` in English or `н/д` in Russian.
 
+## Development branch · Linux disk statistics
+
+Open **Drives → Statistics** (**Накопители → Статистика**) on any drive.
+Each row expands independently. **Reset** asks for confirmation and starts a
+new session for that device with the next fresh sample. Kernel counters and
+other devices are unaffected. Statistics live in memory only, including while
+the window is hidden.
+
+* Session bytes count completed block transfers. Kernel totals cover the period
+  since device registration or counter reset. SMART Host Writes can cover a
+  different period or several namespaces. Neither measures internal NAND writes.
+* Min and max describe polling intervals, including idle intervals. Averages
+  are time weighted. Busy estimates time with outstanding I/O. Coverage shows
+  how much observation time contributed to rates and busy separately.
+* After sleep or a lost sample, confirmed counter differences can still count
+  toward session bytes. Gaps contribute no speed or busy observations.
+* Each row represents an OS-visible block device. Stacked layers, partitions
+  and unverified identities are excluded from accumulation. Paths to the same
+  storage can be ambiguous. There is no machine-wide sum.
+
+Use the bundled Magpie sources with the default `tempmon-storage` feature.
+The optional proto2 extension requires a matching backend and Linux
+`diskseq` for session statistics. Older backends retain basic telemetry.
+
 ## What's new in Linux 2.0.1
 
 Switch languages without restarting TempMon. This update also fixes disk detail
