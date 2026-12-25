@@ -111,11 +111,37 @@ class LinuxTests(unittest.TestCase):
                 self.assertEqual(cpu._read_core_temps(), {})
                 sensor.write_text("48000")
                 self.assertEqual(cpu._read_core_temps(), {label: 48})
-        hw = root / "nvme7n1/device/hwmon/hwmon22"
-        hw.mkdir(parents=True)
-        (hw / "temp1_input").write_text("43000")
-        with patch.object(disk_extra, "Path", return_value=root):
-            self.assertEqual(disk_extra.DiskExtraCollector().collect("nvme7n1", True).fallback_temp_c, 43)
+
+    def test_disk_metadata_only_visible_and_hidden(self):
+        root = Path(self.tmp.name) / "block"
+        queue = root / "sda/queue"
+        queue.mkdir(parents=True)
+        (queue / "rotational").write_text("1")
+        for directory in ("hwmon1", "hwmon/hwmon2"):
+            hw = root / "sda/device" / directory
+            hw.mkdir(parents=True)
+            (hw / "temp1_input").write_text("43000")
+        worker, client, frames = self.polling_worker()
+        client.get_gpus.return_value = {}
+        original = Path.read_text
+        reads = []
+
+        def record(path, *args, **kwargs):
+            reads.append(path)
+            return original(path, *args, **kwargs)
+
+        with patch.object(disk_extra, "Path", return_value=root), patch.object(Path, "read_text", record):
+            for visible in (True, False):
+                worker.set_view_flags(visible, {}, False, False)
+                for raw, expected in ((310150, 37), (273150, 0), (0, None), (None, None)):
+                    client.get_disks.return_value = [
+                        wire(disks_pb2.Disk, id="sda", temperature_milli_k=raw)]
+                    worker._poll_once()
+                    disk = frames[-1].disks[0]
+                    self.assertTrue(disk.is_rotational)
+                    self.assertEqual(disk.temp_c, expected)
+        self.assertEqual(reads, [queue / "rotational"] * 8)
+        client.get_disk_smart.assert_not_called()
 
     def test_smart(self):
         worker = self.worker()

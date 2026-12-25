@@ -568,9 +568,7 @@ class TelemetryWorker(QtCore.QObject):
                 if md.HasField("temperature_milli_k") and md.temperature_milli_k > 0
                 else None
             )
-            d_extra = self._disk_extra.collect(md.id, need_temp_fallback=(temp_c is None))
-            if temp_c is None:
-                temp_c = d_extra.fallback_temp_c
+            d_extra = self._disk_extra.collect(md.id)
             kind_str = (
                 _DISK_KIND_NAMES.get(md.kind, "Unknown") if md.HasField("kind") else "Unknown"
             )
@@ -589,7 +587,6 @@ class TelemetryWorker(QtCore.QObject):
                     ejectable=bool(md.ejectable),
                     smart_interface=smart_if,
                     temp_c=temp_c,
-                    extra_temps_c=d_extra.extra_temps_c,
                     busy_pct=_finite(md.busy_percent),
                     rx_bytes_ps=int(md.rx_speed_bytes_ps),
                     tx_bytes_ps=int(md.tx_speed_bytes_ps),
