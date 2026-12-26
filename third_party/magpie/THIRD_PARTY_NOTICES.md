@@ -26,7 +26,9 @@ open-source projects:
 
 ## 3. Hardware Database (`hwdb`, bundled in Magpie)
 - **Files:** `20-pci-vendor-model.hwdb`, `20-usb-vendor-model.hwdb`, `30-linuxhw-wifi.hwdb`
-- **License:** `GPL-2.0-only` / `LGPL-2.1-or-later` for the PCI/USB databases (see `third_party/magpie/src/platform-linux/hwdb/LICENSE.GPL2` and `LICENSE.LGPL2.1`); `30-linuxhw-wifi.hwdb` is generated from linux-hardware.org probe data and records `CC BY 4.0` attribution and source commits in its header.
+- **License:** The source provides GPLv2 and LGPLv2.1 texts for the PCI/USB databases (see `third_party/magpie/src/platform-linux/hwdb/LICENSE.GPL2` and `LICENSE.LGPL2.1`); `30-linuxhw-wifi.hwdb` is generated from linux-hardware.org probe data and records `CC BY 4.0` attribution and source commits in its header.
 
 ## 4. TempMon License Compatibility
-BRT™ TempMon's own code is licensed under `GPL-3.0-or-later` (Copyright (c) 2026 ByReT (FqU); see `LICENSE` and `COPYRIGHT` in repository root). Magpie, nvtop and the other third-party components remain under their original licenses and copyrights and are not relicensed. Protobuf definitions in `tempmon/proto/` are generated directly from Magpie's original `.proto` files (`third_party/magpie/src/types/src/*.proto`) preserving all copyright headers.
+BRT™ TempMon's own code is licensed under `GPL-3.0-or-later` (Copyright (c) 2026 ByReT (FqU); see `LICENSE` and `COPYRIGHT` in repository root). Magpie, nvtop and the other third-party components remain under their original licenses and copyrights and are not relicensed. Protobuf definitions in `tempmon/proto/` are generated directly from Magpie's original `.proto` files (`third_party/magpie/src/types/src/*.proto`) with attribution supplied separately in COMPONENTS.txt.
+
+The Linux package includes COMPONENTS.txt with the Cargo index, nested grants, native notices and schema headers. Generated bindings omit some original headers. See scripts/component_notices.py in the project root.

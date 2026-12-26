@@ -72,13 +72,11 @@ install -m 644 "$ROOT_DIR/COPYRIGHT" "$STAGE/usr/share/doc/tempmon/COPYRIGHT"
 install -m 644 "$ROOT_DIR/CHANGELOG.md" "$STAGE/usr/share/doc/tempmon/CHANGELOG.md"
 install -m 644 "$ROOT_DIR/README.md" "$STAGE/usr/share/doc/tempmon/README.md"
 install -m 644 "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.md"
-install -m 644 "$ROOT_DIR/third_party/LibreHardwareMonitor/LICENSE" "$STAGE/usr/share/doc/tempmon/LICENSE.LibreHardwareMonitor"
-install -m 644 "$ROOT_DIR/third_party/LibreHardwareMonitor/THIRD-PARTY-NOTICES.txt" "$STAGE/usr/share/doc/tempmon/LibreHardwareMonitor.THIRD-PARTY-NOTICES.txt"
 install -m 644 "$ROOT_DIR/third_party/magpie/src/COPYING" "$STAGE/usr/share/doc/tempmon/LICENSE.Magpie"
+python3 "$ROOT_DIR/scripts/component_notices.py"
+python3 "$ROOT_DIR/tests/check_notices.py" "$ROOT_DIR/share"
+install -m 644 "$ROOT_DIR/share/COMPONENTS.txt" "$STAGE/usr/share/doc/tempmon/"
 install -m 644 "$ROOT_DIR/third_party/magpie/THIRD_PARTY_NOTICES.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.Magpie.md"
-install -m 644 "$ROOT_DIR/third_party/windows/NOTICE.md" "$STAGE/usr/share/doc/tempmon/THIRD_PARTY_NOTICES.Windows.md"
-install -d "$STAGE/usr/share/doc/tempmon/licenses"
-install -m 644 "$ROOT_DIR/third_party/windows/licenses/"* "$STAGE/usr/share/doc/tempmon/licenses/"
 install -m 644 "$ROOT_DIR/third_party/magpie/src/platform-linux/hwdb/LICENSE.GPL2" "$STAGE/usr/share/doc/tempmon/LICENSE.hwdb.GPL2"
 install -m 644 "$ROOT_DIR/third_party/magpie/src/platform-linux/hwdb/LICENSE.LGPL2.1" "$STAGE/usr/share/doc/tempmon/LICENSE.hwdb.LGPL2.1"
 
@@ -88,10 +86,8 @@ Upstream-Name: BRT™ TempMon
 Source: https://github.com/root-keeper/BRT-TempMon
 Comment: Magpie backend source: https://gitlab.com/mission-center-devs/gng
 
-Files: *
+Files: usr/bin/tempmon usr/lib/tempmon/tempmon_linux.py usr/lib/tempmon/tempmon/*.py
 Copyright: 2026 ByReT (FqU)
-           2025-2026 Mission Center Developers (Magpie / gng)
-           nvtop Contributors (bundled in Magpie)
 License: GPL-3.0-or-later
  This program is free software: you can redistribute it and/or modify it
  under the terms of the GNU General Public License as published by the Free
@@ -100,7 +96,7 @@ License: GPL-3.0-or-later
  On Debian systems, the complete text of the GNU General Public License
  version 3 can be found in `/usr/share/common-licenses/GPL-3'.
 Comment: Third-party components retain their original licenses and copyrights;
- see THIRD_PARTY_NOTICES.md and the license files in this documentation
+ see COMPONENTS.txt, THIRD_PARTY_NOTICES.md and the license files in this documentation
  directory.
 EOF
 

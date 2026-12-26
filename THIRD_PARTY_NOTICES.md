@@ -95,6 +95,7 @@ BRT™ TempMon's own source code and documentation are licensed under
 [COPYRIGHT](COPYRIGHT)). Third-party components retain their original licenses,
 copyrights and notices and are not relicensed by this project. Protobuf
 definitions in `tempmon/proto/` are generated directly from Magpie's original
-`.proto` files (`third_party/magpie/src/types/src/*.proto`), preserving all
-copyright headers. The separate hwdb data terms (`GPL-2.0` / `LGPL-2.1` and
+`.proto` files (`third_party/magpie/src/types/src/*.proto`). See COMPONENTS.txt for attribution. The separate hwdb data terms (`GPL-2.0` / `LGPL-2.1` and
 `CC BY 4.0` for the Wi-Fi data) continue to apply to those data files.
+
+The Linux package includes COMPONENTS.txt with the Cargo index, nested grants, native notices and schema headers. Generated bindings omit some original headers. See scripts/component_notices.py in the project root.
