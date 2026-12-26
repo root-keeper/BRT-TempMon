@@ -1,6 +1,6 @@
 # Linux storage diagnostics · schema 1
 
-[Example with two simulated drives](storage-example.json) · [Instructions](../README.md#de-identified-diagnostic-export-linux-development-branch)
+[Example with two simulated drives](storage-example.json) · [Instructions](../README.md#de-identified-diagnostic-export)
 
 ## Reading a file
 
