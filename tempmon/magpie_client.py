@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -23,24 +24,9 @@ from tempmon.proto import (
     processes_pb2,
 )
 
+from tempmon.runtime import default_runtime_dir, private_directory
+
 log = logging.getLogger(__name__)
-
-
-def default_runtime_dir() -> Path:
-    candidates = []
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        candidates.append(Path(xdg))
-    candidates.append(Path(f"/run/user/{os.getuid()}"))
-    candidates.append(Path(f"/tmp/tempmon-runtime-{os.getuid()}"))
-    for cand in candidates:
-        try:
-            cand.mkdir(parents=True, exist_ok=True)
-            if os.access(cand, os.W_OK):
-                return cand
-        except OSError:
-            continue
-    return Path("/tmp")
 
 
 def find_magpie_binary(base_dir: Path | None = None) -> Path:
@@ -130,17 +116,21 @@ class MagpieClient:
     def _cleanup_socket_file(self) -> None:
         if self._socket_path is not None:
             try:
-                self._socket_path.unlink(missing_ok=True)
+                with private_directory(self.runtime_dir) as fd:
+                    name = self._socket_path.name
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid():
+                        os.unlink(name, dir_fd=fd)
             except OSError:
                 pass
 
     def _start_locked(self, timeout_s: float = 6.0) -> None:
         self._stop_locked()
-        self.runtime_dir.mkdir(parents=True, exist_ok=True)
+        with private_directory(self.runtime_dir):
+            pass
 
         token = f"{os.getpid()}-{secrets.token_hex(4)}"
         self._socket_path = self.runtime_dir / f"tempmon-magpie-{token}.ipc"
-        self._cleanup_socket_file()
         self._socket_url = f"ipc://{self._socket_path}"
 
         cmd = [str(self.magpie_bin), "--addr", self._socket_url]

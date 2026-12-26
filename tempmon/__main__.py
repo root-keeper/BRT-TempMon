@@ -7,26 +7,37 @@ import logging
 import os
 import signal
 import sys
-from pathlib import Path
+import stat
 
-from tempmon.magpie_client import default_runtime_dir
+from tempmon.runtime import default_runtime_dir, private_directory
 from tempmon.qt_compat import QtCore, QtWidgets
 from tempmon.ui.main_window import TempMonMainWindow
 from tempmon import __app_name__, __author__, __version__
 
 
 def _acquire_lock():
-    lock_path = default_runtime_dir() / "tempmon.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = open(lock_path, "w", encoding="utf-8")
+    with private_directory(default_runtime_dir()) as directory:
+        raw = os.open("tempmon.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                      0o600, dir_fd=directory)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fd.write(str(os.getpid()))
-        fd.flush()
-        return fd
-    except BlockingIOError:
-        fd.close()
-        return None
+        info = os.fstat(raw)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) not in (0o600, 0o640, 0o644)):
+            raise PermissionError("Unsafe TempMon lock file")
+        try:
+            fcntl.flock(raw, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(raw)
+            return None
+        # Older versions created a readable PID file under the user's umask.
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(raw, 0o600)
+        os.ftruncate(raw, 0)
+        os.write(raw, str(os.getpid()).encode())
+        return os.fdopen(raw, "r+")
+    except BaseException:
+        os.close(raw)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:

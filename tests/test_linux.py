@@ -1090,3 +1090,62 @@ class LinuxTests(unittest.TestCase):
             clock.monotonic.return_value = 2510
             snap(12, 8)
             self.assertEqual(notify.call_count, 4)
+
+
+class RuntimeTests(unittest.TestCase):
+    def test_lock_preserves_winner_and_reacquires(self):
+        from tempmon.__main__ import _acquire_lock
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_RUNTIME_DIR=root):
+            path = Path(root) / 'tempmon.lock'
+            with _acquire_lock():
+                self.assertIsNone(_acquire_lock())
+                self.assertEqual(path.read_text(), str(os.getpid()))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with _acquire_lock():
+                self.assertEqual(path.read_text(), str(os.getpid()))
+            path.unlink()
+            target = Path(root) / 'data'
+            target.write_text('safe')
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                _acquire_lock()
+            self.assertEqual(target.read_text(), 'safe')
+
+    def test_runtime_selection(self):
+        from tempmon.magpie_client import default_runtime_dir
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            link = base / 'link'
+            link.symlink_to(base)
+            for path in (link, Path('relative'), base / ('x' * 110), base / 'missing'):
+                with patch.dict(os.environ, XDG_RUNTIME_DIR=str(path)):
+                    self.assertNotEqual(default_runtime_dir(), path)
+            base.chmod(0o755)
+            with patch.dict(os.environ, XDG_RUNTIME_DIR=root):
+                self.assertNotEqual(default_runtime_dir(), base)
+                self.assertEqual(base.stat().st_mode & 0o777, 0o755)
+
+    def test_foreign_runtime_rejected(self):
+        from tempmon.runtime import private_directory
+        with tempfile.TemporaryDirectory() as root, patch('tempmon.runtime.os.getuid',
+                                                           return_value=os.getuid() + 1):
+            with self.assertRaises(PermissionError), private_directory(Path(root)):
+                self.fail('Accepted foreign runtime')
+
+    def test_crash_releases_lock(self):
+        import subprocess
+        import sys
+        from tempmon.__main__ import _acquire_lock
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_RUNTIME_DIR=root):
+            child = subprocess.Popen([sys.executable, '-c',
+                'from tempmon.__main__ import _acquire_lock; import time; '
+                'lock = _acquire_lock(); print(bool(lock), flush=True); time.sleep(10)'],
+                stdout=subprocess.PIPE)
+            with child:
+                try:
+                    self.assertEqual(child.stdout.readline(), b'True\n')
+                    self.assertIsNone(_acquire_lock())
+                finally:
+                    child.kill()
+            with _acquire_lock():
+                self.assertEqual((Path(root) / 'tempmon.lock').read_text(), str(os.getpid()))
