@@ -444,6 +444,19 @@ class LinuxTests(unittest.TestCase):
             win._on_smart_ready(win.smart.begin("sda"), None, "no_data")
             self.assertIn("нет данных", dialog.call_args.args[2])
 
+    def test_backend_restart_spawn_failure(self):
+        from tempmon.magpie_client import MagpieClient
+
+        worker = self.worker()
+        client = MagpieClient(Path(self.tmp.name) / "missing", Path(self.tmp.name))
+        worker._client = client
+        frames = []
+        worker.snapshot_ready.connect(frames.append)
+        worker._poll_once()
+        self.assertIsNotNone(frames[-1].magpie_error)
+        self.assertIsNone(frames[-1].magpie_pid)
+        self.assertEqual(worker.latest_writes, {})
+
     def test_failed_dial_cleanup(self):
         from tempmon.magpie_client import MagpieClient
         from tempmon.nng_ipc import NngError

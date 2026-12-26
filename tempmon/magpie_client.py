@@ -160,13 +160,16 @@ class MagpieClient:
                     break
 
         log.info("Starting Magpie: %s", " ".join(cmd))
-        self._proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            env=env,
-        )
+        try:
+            self._proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                env=env,
+            )
+        except OSError as exc:
+            raise MagpieError(f"Cannot launch Magpie: {exc}") from exc
 
         # Wait for socket bind and dial
         deadline = time.monotonic() + timeout_s
