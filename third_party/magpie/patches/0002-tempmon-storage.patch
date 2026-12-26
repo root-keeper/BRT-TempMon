@@ -169,27 +169,49 @@
      async fn get_ejectable(&mut self) -> bool {
 --- a/platform-linux/src/disks/manager.rs
 +++ b/platform-linux/src/disks/manager.rs
-@@ -47,7 +47,9 @@ impl magpie_platform::disks::DisksManager for DisksManager {
+@@ -47,7 +47,7 @@ impl magpie_platform::disks::DisksManager for DisksManager {
      where
          Self: Sized,
      {
 -        let bus = match system_bus() {
-+        let bus = match system_bus()
-+            .filter(|bus| !super::PASSIVE || super::passive::running(bus))
-+        {
++        let bus = match system_bus().filter(|bus| !super::PASSIVE || super::passive::running(bus)) {
              Some(bus) => bus.clone(),
              None => return Self { udisks2: None },
          };
-@@ -154,6 +156,9 @@ impl magpie_platform::disks::DisksManager for DisksManager {
+@@ -153,7 +153,10 @@ impl magpie_platform::disks::DisksManager for DisksManager {
+         }
      }
 
-     fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
+-    fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
++    fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData> {
 +        if super::PASSIVE && !system_bus().is_some_and(super::passive::running) {
 +            return None;
 +        }
          let udisks2 = match &self.udisks2 {
              Some(udisks2) => udisks2,
              None => {
+@@ -166,10 +169,17 @@ impl magpie_platform::disks::DisksManager for DisksManager {
+
+         let rt = async_runtime();
+
+-        let drive_obj = util::object(udisks2, id).and_then(|obj| {
+-            sync!(rt, util::block(&obj, id)).and_then(|bp| sync!(rt, util::drive(udisks2, &bp, id)))
+-        })?;
+-        smart_data(rt, &drive_obj, id)
++        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
++            return None;
++        }
++        let path = Path::new("/sys/block").join(id);
++        super::smart_data::guard_generation(&path, expected, || {
++            let drive_obj = util::object(udisks2, id).and_then(|obj| {
++                sync!(rt, util::block(&obj, id))
++                    .and_then(|bp| sync!(rt, util::drive(udisks2, &bp, id)))
++            })?;
++            smart_data(rt, &drive_obj)
++        })
+     }
+ }
+
 --- a/platform-linux/src/disks/mod.rs
 +++ b/platform-linux/src/disks/mod.rs
 @@ -18,12 +18,12 @@
@@ -556,6 +578,598 @@
 +        fs::remove_dir_all(sys).unwrap();
 +    }
 +}
+--- a/platform-linux/src/disks/smart_data.rs
++++ b/platform-linux/src/disks/smart_data.rs
+@@ -33,151 +33,460 @@ use magpie_platform::disks::{
+
+ use crate::sync;
+
+-pub fn smart_data(rt: &Handle, drive: &Object, disk_id: &str) -> Option<DiskSmartData> {
+-    if let Ok(ata) = sync!(rt, drive.drive_ata()) {
+-        return ata_smart_data(rt, ata, disk_id);
+-    };
++use std::path::Path;
++use zbus::proxy::CacheProperties;
+
+-    if let Ok(nvme) = sync!(rt, drive.nvme_controller()) {
+-        return nvme_smart_data(rt, nvme, disk_id);
+-    };
++pub fn guard_generation(
++    path: &Path,
++    expected: Option<u64>,
++    read: impl FnOnce() -> Option<DiskSmartData>,
++) -> Option<DiskSmartData> {
++    let before = super::stats::generation(path);
++    if expected.is_some() && before != expected {
++        return None;
++    }
++    let mut snapshot = read()?;
++    if before != super::stats::generation(path) {
++        return None;
++    }
++    snapshot.diskseq = before;
++    Some(snapshot)
++}
+
+-    None
++// Read properties from UDisks2 itself. A cached SmartUpdated could hide a
++// change between the two reads. This never asks UDisks2 to refresh SMART.
++pub fn smart_data(rt: &Handle, drive: &Object) -> Option<DiskSmartData> {
++    if let Ok(proxy) = sync!(rt, drive.drive_ata()) {
++        let builder = AtaProxy::builder(proxy.inner().connection())
++            .path(proxy.inner().path().to_owned())
++            .ok()?;
++        let ata = sync!(rt, builder.cache_properties(CacheProperties::No).build()).ok()?;
++        return ata_smart_data(rt, ata);
++    }
++    let proxy = sync!(rt, drive.nvme_controller()).ok()?;
++    let builder = ControllerProxy::builder(proxy.inner().connection())
++        .path(proxy.inner().path().to_owned())
++        .ok()?;
++    let nvme = sync!(rt, builder.cache_properties(CacheProperties::No).build()).ok()?;
++    nvme_smart_data(rt, nvme)
+ }
+
+-fn ata_smart_data(rt: &Handle, ata: AtaProxy, disk_id: &str) -> Option<DiskSmartData> {
+-    let attributes = match sync!(rt, ata.smart_get_attributes(HashMap::new())) {
+-        Ok(res) => res,
+-        Err(e) => {
+-            log::error!("Failed to find ata interface {disk_id}: {e}",);
+-            return None;
+-        }
++fn bounded(value: String, limit: usize, truncated: &mut bool) -> String {
++    if value.chars().count() > limit {
++        *truncated = true;
++        value.chars().take(limit).collect()
++    } else {
++        value
++    }
++}
++
++fn finish(
++    mut data: DiskSmartData,
++    start: Option<u64>,
++    end: Option<u64>,
++    power: Option<u64>,
++    status: Option<String>,
++    remaining: Option<i32>,
++    mut partial: bool,
++    mut truncated: bool,
++) -> Option<DiskSmartData> {
++    let changed = matches!((start,end),(Some(a),Some(b)) if a!=b);
++    let stamp = end.or(start);
++    let power = power.filter(|n| *n > 0);
++    data.source_changed = start.zip(end).map(|(a, b)| a != b);
++    data.updated_valid = Some(!changed && stamp.is_some_and(|n| n > 0));
++    data.last_update_time = if changed {
++        0
++    } else {
++        stamp.unwrap_or_default()
+     };
++    data.powered_on_valid = Some(power.is_some());
++    data.powered_on_seconds = power.unwrap_or_default();
++    if let Some(code) = status.filter(|v| !v.is_empty()) {
++        match DiskSmartTestResult::try_from(code.as_str()) {
++            Ok(result) => {
++                data.test_result = Some(result as i32);
++                if result == DiskSmartTestResult::InProgress {
++                    data.test_remaining = remaining
++                        .filter(|n| (0..=100).contains(n))
++                        .map(|n| n as u32);
++                    partial |= data.test_remaining.is_none();
++                }
++            }
++            Err(_) => data.unknown_test_status = Some(bounded(code, 64, &mut truncated)),
++        }
++    }
++    data.truncated = Some(truncated);
++    data.cache_empty = Some(stamp == Some(0) && !changed);
++    data.partial = Some(
++        partial
++            || truncated
++            || changed
++            || start.is_none()
++            || end.is_none()
++            || data.last_update_time == 0
++            || power.is_none()
++            || data.test_result.is_none()
++            || data.attributes_available != Some(true),
++    );
++    Some(data)
++}
+
++fn ata_smart_data(rt: &Handle, ata: AtaProxy) -> Option<DiskSmartData> {
++    let start = sync!(rt, ata.smart_updated()).ok();
++    let mut a = DiskSmartDataAta {
++        supported: sync!(rt, ata.smart_supported()).ok(),
++        enabled: sync!(rt, ata.smart_enabled()).ok(),
++        ..Default::default()
++    };
+     let mut result = DiskSmartData::default();
++    let mut truncated = false;
++    let mut power = None;
++    let mut status = None;
++    let mut remaining = None;
++    if start != Some(0) && a.supported != Some(false) && a.enabled != Some(false) {
++        power = sync!(rt, ata.smart_power_on_seconds()).ok();
++        status = sync!(rt, ata.smart_selftest_status()).ok();
++        if status.as_deref() == Some("inprogress") {
++            remaining = sync!(rt, ata.smart_selftest_percent_remaining()).ok();
++        }
++        a.failing = sync!(rt, ata.smart_failing()).ok();
++        a.bad_sectors = sync!(rt, ata.smart_num_bad_sectors()).ok();
++        a.attributes_failing = sync!(rt, ata.smart_num_attributes_failing()).ok();
++        a.attributes_failed_in_the_past =
++            sync!(rt, ata.smart_num_attributes_failed_in_the_past()).ok();
++        if let Ok(rows) = sync!(rt, ata.smart_get_attributes(HashMap::new())) {
++            result.attributes_available = Some(true);
++            truncated |= rows.len() > 256;
++            for row in rows.into_iter().take(256) {
++                a.attributes.push(DiskSmartAtaAttribute {
++                    id: row.0.into(),
++                    name: bounded(row.1, 128, &mut truncated),
++                    flags: row.2.into(),
++                    value: row.3,
++                    worst: row.4,
++                    threshold: row.5,
++                    pretty: row.6,
++                    pretty_unit: if (0..=4).contains(&row.7) {
++                        row.7
++                    } else {
++                        DiskSmartPrettyUnitKind::Unknown as i32
++                    },
++                });
++            }
++        }
++    }
++    let end = sync!(rt, ata.smart_updated()).ok();
++    if start.is_none() && end == Some(0) {
++        a = DiskSmartDataAta {
++            supported: a.supported,
++            enabled: a.enabled,
++            ..Default::default()
++        };
++        result.attributes_available = Some(false);
++        power = None;
++        status = None;
++    }
++    result.attributes_available.get_or_insert(false);
++    if start.is_none()
++        && end.is_none()
++        && a.supported.is_none()
++        && a.enabled.is_none()
++        && a.failing.is_none()
++        && a.bad_sectors.is_none()
++        && a.attributes_failing.is_none()
++        && a.attributes_failed_in_the_past.is_none()
++        && power.is_none()
++        && status.is_none()
++        && result.attributes_available == Some(false)
++    {
++        return None;
++    }
++    let partial = a.supported.is_none()
++        || a.enabled.is_none()
++        || a.failing.is_none()
++        || a.bad_sectors.is_none_or(|n| n < 0)
++        || a.attributes_failing.is_none_or(|n| n < 0)
++        || a.attributes_failed_in_the_past.is_none_or(|n| n < 0);
++    result.data = Some(DiskSmartDataVariant::Ata(a));
++    finish(
++        result, start, end, power, status, remaining, partial, truncated,
++    )
++}
+
+-    result.powered_on_seconds = sync!(rt, ata.smart_power_on_seconds()).unwrap_or(0);
+-    result.last_update_time = sync!(rt, ata.smart_updated()).unwrap_or(0);
+-    let test_result: Option<DiskSmartTestResult> = sync!(rt, ata.smart_selftest_status())
++fn nvme_smart_data(rt: &Handle, controller: ControllerProxy) -> Option<DiskSmartData> {
++    let start = sync!(rt, controller.smart_updated()).ok();
++    if start == Some(0) {
++        return None;
++    }
++    let mut truncated = false;
++    let power = sync!(rt, controller.smart_power_on_hours())
+         .ok()
+-        .and_then(|tr| tr.as_str().try_into().ok());
+-    result.test_result = test_result.map(|tr| tr as i32);
+-
+-    let mut ata_smart_data = DiskSmartDataAta::default();
+-    for attr_set in attributes {
+-        ata_smart_data.attributes.push(DiskSmartAtaAttribute {
+-            id: attr_set.0 as u32,
+-            name: attr_set.1,
+-            flags: attr_set.2 as u32,
+-            value: attr_set.3,
+-            worst: attr_set.4,
+-            threshold: attr_set.5,
+-            pretty: attr_set.6,
+-            pretty_unit: if attr_set.7 < 0 || attr_set.7 > 4 {
+-                DiskSmartPrettyUnitKind::Unknown as i32
+-            } else {
+-                attr_set.7
+-            },
+-        });
++        .and_then(|n| n.checked_mul(3600));
++    let status = sync!(rt, controller.smart_selftest_status()).ok();
++    let remaining = if status.as_deref() == Some("inprogress") {
++        sync!(rt, controller.smart_selftest_percent_remaining()).ok()
++    } else {
++        None
++    };
++    let mut nv = DiskSmartDataNvme::default();
++    nv.composite_kelvin = sync!(rt, controller.smart_temperature())
++        .ok()
++        .map(u32::from);
++    if let Ok(codes) = sync!(rt, controller.smart_critical_warning()) {
++        truncated |= codes.len() > 32;
++        nv.critical_warning.get_or_insert_default().codes = codes
++            .into_iter()
++            .take(32)
++            .map(|code| bounded(code, 64, &mut truncated))
++            .collect();
+     }
+-    result.data = Some(DiskSmartDataVariant::Ata(ata_smart_data));
+-
+-    Some(result)
++    let attrs = sync!(rt, controller.smart_get_attributes(HashMap::new())).ok();
++    let end = sync!(rt, controller.smart_updated()).ok();
++    if (end == Some(0) && start.is_none())
++        || (start.is_none()
++            && end.is_none()
++            && attrs.is_none()
++            && power.is_none()
++            && status.is_none()
++            && nv.critical_warning.is_none()
++            && nv.composite_kelvin.is_none())
++    {
++        return None;
++    }
++    let mut partial = nv.composite_kelvin.unwrap_or_default() == 0 || nv.critical_warning.is_none();
++    let mut result = DiskSmartData {
++        attributes_available: Some(attrs.is_some()),
++        ..Default::default()
++    };
++    if let Some(attrs) = attrs {
++        partial |= parse_nvme(&attrs, &mut nv, &mut truncated);
++    }
++    result.data = Some(DiskSmartDataVariant::Nvme(nv));
++    finish(
++        result, start, end, power, status, remaining, partial, truncated,
++    )
+ }
+
+-fn nvme_smart_data<'a>(
+-    rt: &Handle,
+-    controller: ControllerProxy<'a>,
+-    disk_id: &str,
+-) -> Option<DiskSmartData> {
+-    let attributes = match sync!(rt, controller.smart_get_attributes(HashMap::new())) {
+-        Ok(res) => res,
+-        Err(e) => {
+-            log::error!("Failed to get attributes for {disk_id}: {e}",);
+-            return None;
++fn parse_nvme(
++    attrs: &HashMap<String, OwnedValue>,
++    nv: &mut DiskSmartDataNvme,
++    truncated: &mut bool,
++) -> bool {
++    let mut partial = false;
++    macro_rules! field {
++        ($name:ident, $key:literal, $ty:ty) => {
++            nv.$name = attrs
++                .get($key)
++                .and_then(|v| <$ty>::try_from(v).ok())
++                .map(Into::into);
++            partial |= nv.$name.is_none();
++        };
++    }
++    field!(avail_spare, "avail_spare", u8);
++    field!(spare_thresh, "spare_thresh", u8);
++    field!(percent_used, "percent_used", u8);
++    field!(total_data_read, "total_data_read", u64);
++    field!(total_data_written, "total_data_written", u64);
++    field!(ctrl_busy_minutes, "ctrl_busy_time", u64);
++    field!(power_cycles, "power_cycles", u64);
++    field!(unsafe_shutdowns, "unsafe_shutdowns", u64);
++    field!(media_errors, "media_errors", u64);
++    field!(num_err_log_entries, "num_err_log_entries", u64);
++    field!(warn_composite_temp_thresh, "wctemp", u16);
++    field!(crit_composite_temp_thresh, "cctemp", u16);
++    field!(warn_composite_temp_time, "warning_temp_time", u32);
++    field!(crit_composite_temp_time, "critical_temp_time", u32);
++    if let Some(array) = attrs
++        .get("temp_sensors")
++        .and_then(|v| <&Array>::try_from(v).ok())
++    {
++        *truncated |= array.len() > 8;
++        nv.sensors_indexed = Some(true);
++        for value in array.iter().take(8) {
++            match u16::try_from(value) {
++                Ok(k) => nv.temp_sensors.push(k.into()),
++                Err(_) => {
++                    partial = true;
++                    nv.temp_sensors.push(0);
++                }
++            }
+         }
++    } else {
++        partial = true;
++    }
++    partial
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{
++        fs,
++        sync::atomic::{AtomicU64, Ordering},
+     };
++    use zbus::zvariant::Value;
+
+-    let mut result = DiskSmartData::default();
++    #[test]
++    fn storage_smart_generation() {
++        let path = std::env::temp_dir().join(format!("brt-smart-{}", std::process::id()));
++        fs::create_dir(&path).unwrap();
++        let file = path.join("diskseq");
++        fs::write(&file, "12").unwrap();
++        assert!(guard_generation(&path, Some(11), || panic!()).is_none());
++        assert!(guard_generation(&path, Some(12), || {
++            fs::write(&file, "13").unwrap();
++            Some(Default::default())
++        })
++        .is_none());
++        assert_eq!(
++            guard_generation(&path, None, || Some(Default::default()))
++                .unwrap()
++                .diskseq,
++            Some(13)
++        );
++        fs::remove_file(file).unwrap();
++        fs::remove_dir(path).unwrap();
++    }
+
+-    result.powered_on_seconds = sync!(rt, controller.smart_power_on_hours()).unwrap_or(0) * 3600;
+-    result.last_update_time = sync!(rt, controller.smart_updated()).unwrap_or(0);
+-    let test_result: Option<DiskSmartTestResult> = sync!(rt, controller.smart_selftest_status())
+-        .ok()
+-        .and_then(|tr| tr.as_str().try_into().ok());
+-    result.test_result = test_result.map(|tr| tr as i32);
+-
+-    let mut nvme_smart_data = DiskSmartDataNvme::default();
+-    let avail_spare: Option<u8> = attributes
+-        .get("avail_spare")
+-        .and_then(|v| v.try_into().ok());
+-    let spare_thresh: Option<u8> = attributes
+-        .get("spare_thresh")
+-        .and_then(|v| v.try_into().ok());
+-    let percent_used: Option<u8> = attributes
+-        .get("percent_used")
+-        .and_then(|v| v.try_into().ok());
+-    let total_data_read: Option<u64> = attributes
+-        .get("total_data_read")
+-        .and_then(|v| v.try_into().ok());
+-    let total_data_written: Option<u64> = attributes
+-        .get("total_data_written")
+-        .and_then(|v| v.try_into().ok());
+-    let ctrl_busy_minutes: Option<u64> = attributes
+-        .get("ctrl_busy_time")
+-        .and_then(|v| v.try_into().ok());
+-    let power_cycles: Option<u64> = attributes
+-        .get("power_cycles")
+-        .and_then(|v| v.try_into().ok());
+-    let unsafe_shutdowns: Option<u64> = attributes
+-        .get("unsafe_shutdowns")
+-        .and_then(|v| v.try_into().ok());
+-    let media_errors: Option<u64> = attributes
+-        .get("media_errors")
+-        .and_then(|v| v.try_into().ok());
+-    let num_err_log_entries: Option<u64> = attributes
+-        .get("num_err_log_entries")
+-        .and_then(|v| v.try_into().ok());
+-    let warn_composite_temp_thresh: Option<u16> =
+-        attributes.get("wctemp").and_then(|v| v.try_into().ok());
+-    let crit_composite_temp_thresh: Option<u16> =
+-        attributes.get("cctemp").and_then(|v| v.try_into().ok());
+-    let warn_composite_temp_time: Option<u32> = attributes
+-        .get("warning_temp_time")
+-        .and_then(|v| v.try_into().ok());
+-    let crit_composite_temp_time: Option<u32> = attributes
+-        .get("critical_temp_time")
+-        .and_then(|v| v.try_into().ok());
+-
+-    if let Some(temp_sensors) = attributes.get("temp_sensors") {
+-        match <&OwnedValue as TryInto<&Array>>::try_into(temp_sensors) {
+-            Ok(temp_sensors) => {
+-                nvme_smart_data.temp_sensors = temp_sensors
+-                    .iter()
+-                    .filter_map(|v| v.try_into().ok())
+-                    .filter(|v| *v > 0)
+-                    .collect();
+-            }
+-            Err(e) => {
+-                log::error!("Failed to parse temp_sensors for {disk_id}: {e}",);
+-            }
++    fn attrs() -> HashMap<String, OwnedValue> {
++        HashMap::from([
++            (
++                "temp_sensors".into(),
++                OwnedValue::try_from(Value::from(vec![300u16, 0, 320])).unwrap(),
++            ),
++            ("percent_used".into(), 125u8.into()),
++            ("media_errors".into(), 0u64.into()),
++            ("total_data_written".into(), ((1u64 << 60) + 1).into()),
++        ])
++    }
++
++    #[test]
++    fn storage_smart_types() {
++        let values = attrs();
++        let array = <&Array>::try_from(&values["temp_sensors"]).unwrap();
++        assert!(u32::try_from(&array[0]).is_err());
++        let mut nv = DiskSmartDataNvme::default();
++        assert!(parse_nvme(&values, &mut nv, &mut false));
++        assert_eq!(nv.temp_sensors, [300, 0, 320]);
++        assert_eq!(nv.sensors_indexed, Some(true));
++        assert_eq!(nv.total_data_written, Some((1u64 << 60) + 1));
++        assert_eq!(nv.media_errors, Some(0));
++        assert_eq!(nv.avail_spare, None);
++        assert!(DiskSmartTestResult::try_from("interrupted").is_ok());
++    }
++
++    struct Nvme(AtomicU64);
++    #[zbus::interface(name = "org.freedesktop.UDisks2.NVMe.Controller")]
++    impl Nvme {
++        #[zbus(property)]
++        fn smart_updated(&self) -> u64 {
++            self.0.fetch_add(1, Ordering::Relaxed)
++        }
++        #[zbus(property)]
++        fn smart_temperature(&self) -> u16 {
++            333
++        }
++        #[zbus(property)]
++        fn smart_critical_warning(&self) -> Vec<String> {
++            vec![]
++        }
++        #[zbus(property)]
++        fn smart_selftest_status(&self) -> String {
++            "future".into()
++        }
++        fn smart_get_attributes(
++            &self,
++            _options: HashMap<String, OwnedValue>,
++        ) -> HashMap<String, OwnedValue> {
++            attrs()
++        }
++    }
++
++    struct Ata;
++    #[zbus::interface(name = "org.freedesktop.UDisks2.Drive.Ata")]
++    impl Ata {
++        #[zbus(property)]
++        fn smart_updated(&self) -> u64 {
++            42
+         }
++        #[zbus(property)]
++        fn smart_failing(&self) -> bool {
++            true
++        }
++        #[zbus(property)]
++        fn smart_num_bad_sectors(&self) -> i64 {
++            -1
++        }
++        #[zbus(property)]
++        fn smart_selftest_status(&self) -> String {
++            "inprogress".into()
++        }
++        #[zbus(property)]
++        fn smart_selftest_percent_remaining(&self) -> i32 {
++            0
++        }
++    }
++
++    #[test]
++    #[ignore = "run under dbus-run-session"]
++    fn storage_smart_private_bus() {
++        let rt = crate::util::async_runtime();
++        let server = rt.block_on(async {
++            zbus::connection::Builder::session()
++                .unwrap()
++                .serve_at("/test", Nvme(AtomicU64::new(1)))
++                .unwrap()
++                .serve_at("/test", Ata)
++                .unwrap()
++                .build()
++                .await
++                .unwrap()
++        });
++        let client = sync!(rt, zbus::Connection::session()).unwrap();
++        let dest = server.unique_name().unwrap();
++        let proxy = sync!(
++            rt,
++            ControllerProxy::builder(&client)
++                .destination(dest)
++                .unwrap()
++                .path("/test")
++                .unwrap()
++                .cache_properties(CacheProperties::No)
++                .build()
++        )
++        .unwrap();
++        let data = nvme_smart_data(rt, proxy).unwrap();
++        assert_eq!(data.source_changed, Some(true));
++        assert_eq!(data.updated_valid, Some(false));
++        assert_eq!(data.powered_on_valid, Some(false));
++        assert_eq!(data.unknown_test_status.as_deref(), Some("future"));
++        let Some(DiskSmartDataVariant::Nvme(nv)) = data.data else {
++            panic!()
++        };
++        assert!(nv.critical_warning.unwrap().codes.is_empty());
++        assert_eq!(nv.temp_sensors, [300, 0, 320]);
++        assert_eq!(nv.composite_kelvin, Some(333));
++        let proxy = sync!(
++            rt,
++            AtaProxy::builder(&client)
++                .destination(dest)
++                .unwrap()
++                .path("/test")
++                .unwrap()
++                .cache_properties(CacheProperties::No)
++                .build()
++        )
++        .unwrap();
++        let data = ata_smart_data(rt, proxy).unwrap();
++        assert_eq!(data.attributes_available, Some(false));
++        assert_eq!(data.test_remaining, Some(0));
++        assert_eq!(data.partial, Some(true));
++        let Some(DiskSmartDataVariant::Ata(a)) = data.data else {
++            panic!()
++        };
++        assert_eq!(a.failing, Some(true));
++        assert_eq!(a.bad_sectors, Some(-1));
++        assert_eq!(a.enabled, None);
+     }
+-    nvme_smart_data.avail_spare = avail_spare.map(|v| v as _);
+-    nvme_smart_data.spare_thresh = spare_thresh.map(|v| v as _);
+-    nvme_smart_data.percent_used = percent_used.map(|v| v as _);
+-    nvme_smart_data.total_data_read = total_data_read;
+-    nvme_smart_data.total_data_written = total_data_written;
+-    nvme_smart_data.ctrl_busy_minutes = ctrl_busy_minutes;
+-    nvme_smart_data.power_cycles = power_cycles;
+-    nvme_smart_data.unsafe_shutdowns = unsafe_shutdowns;
+-    nvme_smart_data.media_errors = media_errors;
+-    nvme_smart_data.num_err_log_entries = num_err_log_entries;
+-    nvme_smart_data.warn_composite_temp_thresh = warn_composite_temp_thresh.map(|v| v as _);
+-    nvme_smart_data.crit_composite_temp_thresh = crit_composite_temp_thresh.map(|v| v as _);
+-    nvme_smart_data.warn_composite_temp_time = warn_composite_temp_time;
+-    nvme_smart_data.crit_composite_temp_time = crit_composite_temp_time;
+-
+-    result.data = Some(DiskSmartDataVariant::Nvme(nvme_smart_data));
+-    Some(result)
+ }
 --- a/platform-linux/src/disks/stats.rs
 +++ b/platform-linux/src/disks/stats.rs
 @@ -18,190 +18,196 @@
@@ -961,6 +1575,15 @@
  }
 
  pub trait DisksManager {
+@@ -67,7 +68,7 @@ pub trait DisksManager {
+         id: &str,
+         processes: &Mutex<HashMap<u32, Process>>,
+     ) -> Result<(), DisksResponseErrorEjectFailed>;
+-    fn smart_data(&self, id: &str) -> Option<DiskSmartData>;
++    fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData>;
+ }
+
+ pub struct DisksHandler<DC, DM>
 @@ -77,7 +78,7 @@ where
  {
      pub(crate) disks: Mutex<DC>,
@@ -999,6 +1622,17 @@
          self.disks.local_cache.lock().clone()
      }
 
+@@ -272,8 +272,8 @@ where
+             .eject(id, &self.processes.local_cache)
+     }
+
+-    pub fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
+-        self.disks.disk_manager.smart_data(id)
++    pub fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData> {
++        self.disks.disk_manager.smart_data(id, expected)
+     }
+
+     pub fn fans(&self) -> Vec<types::fan::Fan> {
 --- a/src/disks.rs
 +++ b/src/disks.rs
 @@ -23,13 +23,17 @@ use std::time::Instant;
@@ -1036,6 +1670,15 @@
                  })),
              }
          }
+@@ -67,7 +72,7 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
+         }
+         Some(DisksRequestKind::Smart(req)) => {
+             dbg_request_name = "Smart";
+-            let smart_data = cache.smart_data(&req.id);
++            let smart_data = cache.smart_data(&req.id, req.diskseq);
+             Response {
+                 body: Some(ResponseBody::Disks(DisksResponse {
+                     response: Some(DisksResponseKind::Smart(DiskOptionalSmartData {
 @@ -97,7 +102,17 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
          start.elapsed()
      );
@@ -1078,7 +1721,56 @@
    required string id = 1;
    optional string model = 2;
    optional DiskKind kind = 3;
-@@ -168,6 +181,11 @@ message DisksRequest {
+@@ -119,6 +132,12 @@ message SmartData {
+     }
+
+     repeated Attribute attributes = 1;
++    optional bool supported = 2;
++    optional bool enabled = 3;
++    optional bool failing = 4;
++    optional sint64 bad_sectors = 5;
++    optional sint32 attributes_failing = 6;
++    optional sint32 attributes_failed_in_the_past = 7;
+   }
+
+   message Nvme {
+@@ -137,11 +156,27 @@ message SmartData {
+     optional uint32 crit_composite_temp_thresh = 13;
+     optional uint32 warn_composite_temp_time = 14;
+     optional uint32 crit_composite_temp_time = 15;
++    // UDisks2 strings, not a register. Present and empty is meaningful.
++    message Warnings { repeated string codes = 1; }
++    optional Warnings critical_warning = 16;
++    optional uint32 composite_kelvin = 17;
++    optional bool sensors_indexed = 18; // slot i is sensor i+1, 0 is a gap
+   }
+
+   required uint64 powered_on_seconds = 1;
+   required uint64 last_update_time = 2;
+   optional TestResult test_result = 3;
++  // Required legacy scalars carry placeholders when validity is false.
++  optional bool powered_on_valid = 6;
++  optional bool updated_valid = 7;
++  optional bool partial = 8;
++  optional bool source_changed = 9;
++  optional bool attributes_available = 10;
++  optional string unknown_test_status = 11;
++  optional uint32 test_remaining = 12;
++  optional bool truncated = 13;
++  optional uint64 diskseq = 14;
++  optional bool cache_empty = 15;
+
+   oneof data {
+     Ata ata = 4;
+@@ -154,6 +189,7 @@ message EjectRequest {
+ }
+
+ message SmartRequest {
++  optional uint64 diskseq = 2;
+   required string id = 1;
+ }
+
+@@ -168,6 +204,11 @@ message DisksRequest {
  message DisksResponse {
    message DiskList {
      repeated Disk disks = 1;
@@ -1090,3 +1782,27 @@
    }
 
    message OptionalSmartData {
+--- a/types/src/disks.rs
++++ b/types/src/disks.rs
+@@ -28,6 +28,7 @@ impl<'a> TryFrom<&'a str> for TestResult {
+     fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+         match value {
+             "success" => Ok(TestResult::Success),
++            "interrupted" => Ok(TestResult::Interrupted),
+             "aborted" => Ok(TestResult::Aborted),
+             "fatal" => Ok(TestResult::FatalError),
+             "fatal_error" => Ok(TestResult::FatalError),
+--- a/types/src/ipc.rs
++++ b/types/src/ipc.rs
+@@ -93,7 +93,10 @@ pub fn req_eject_disk(id: String) -> Request {
+ pub fn req_get_smart_data(id: String) -> Request {
+     Request {
+         body: Some(Body::GetDisks(DisksRequest {
+-            request: Some(disks_request::Request::Smart(disks::SmartRequest { id })),
++            request: Some(disks_request::Request::Smart(disks::SmartRequest {
++                id,
++                diskseq: None,
++            })),
+         })),
+     }
+ }

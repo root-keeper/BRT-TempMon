@@ -272,8 +272,8 @@ where
             .eject(id, &self.processes.local_cache)
     }
 
-    pub fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
-        self.disks.disk_manager.smart_data(id)
+    pub fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData> {
+        self.disks.disk_manager.smart_data(id, expected)
     }
 
     pub fn fans(&self) -> Vec<types::fan::Fan> {

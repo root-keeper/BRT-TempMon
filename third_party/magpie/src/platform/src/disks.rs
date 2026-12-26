@@ -68,7 +68,7 @@ pub trait DisksManager {
         id: &str,
         processes: &Mutex<HashMap<u32, Process>>,
     ) -> Result<(), DisksResponseErrorEjectFailed>;
-    fn smart_data(&self, id: &str) -> Option<DiskSmartData>;
+    fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData>;
 }
 
 pub struct DisksHandler<DC, DM>

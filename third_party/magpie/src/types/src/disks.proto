@@ -132,6 +132,12 @@ message SmartData {
     }
 
     repeated Attribute attributes = 1;
+    optional bool supported = 2;
+    optional bool enabled = 3;
+    optional bool failing = 4;
+    optional sint64 bad_sectors = 5;
+    optional sint32 attributes_failing = 6;
+    optional sint32 attributes_failed_in_the_past = 7;
   }
 
   message Nvme {
@@ -150,11 +156,27 @@ message SmartData {
     optional uint32 crit_composite_temp_thresh = 13;
     optional uint32 warn_composite_temp_time = 14;
     optional uint32 crit_composite_temp_time = 15;
+    // UDisks2 strings, not a register. Present and empty is meaningful.
+    message Warnings { repeated string codes = 1; }
+    optional Warnings critical_warning = 16;
+    optional uint32 composite_kelvin = 17;
+    optional bool sensors_indexed = 18; // slot i is sensor i+1, 0 is a gap
   }
 
   required uint64 powered_on_seconds = 1;
   required uint64 last_update_time = 2;
   optional TestResult test_result = 3;
+  // Required legacy scalars carry placeholders when validity is false.
+  optional bool powered_on_valid = 6;
+  optional bool updated_valid = 7;
+  optional bool partial = 8;
+  optional bool source_changed = 9;
+  optional bool attributes_available = 10;
+  optional string unknown_test_status = 11;
+  optional uint32 test_remaining = 12;
+  optional bool truncated = 13;
+  optional uint64 diskseq = 14;
+  optional bool cache_empty = 15;
 
   oneof data {
     Ata ata = 4;
@@ -167,6 +189,7 @@ message EjectRequest {
 }
 
 message SmartRequest {
+  optional uint64 diskseq = 2;
   required string id = 1;
 }
 

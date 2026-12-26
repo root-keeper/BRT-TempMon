@@ -47,9 +47,7 @@ impl magpie_platform::disks::DisksManager for DisksManager {
     where
         Self: Sized,
     {
-        let bus = match system_bus()
-            .filter(|bus| !super::PASSIVE || super::passive::running(bus))
-        {
+        let bus = match system_bus().filter(|bus| !super::PASSIVE || super::passive::running(bus)) {
             Some(bus) => bus.clone(),
             None => return Self { udisks2: None },
         };
@@ -155,7 +153,7 @@ impl magpie_platform::disks::DisksManager for DisksManager {
         }
     }
 
-    fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
+    fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData> {
         if super::PASSIVE && !system_bus().is_some_and(super::passive::running) {
             return None;
         }
@@ -171,10 +169,17 @@ impl magpie_platform::disks::DisksManager for DisksManager {
 
         let rt = async_runtime();
 
-        let drive_obj = util::object(udisks2, id).and_then(|obj| {
-            sync!(rt, util::block(&obj, id)).and_then(|bp| sync!(rt, util::drive(udisks2, &bp, id)))
-        })?;
-        smart_data(rt, &drive_obj, id)
+        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return None;
+        }
+        let path = Path::new("/sys/block").join(id);
+        super::smart_data::guard_generation(&path, expected, || {
+            let drive_obj = util::object(udisks2, id).and_then(|obj| {
+                sync!(rt, util::block(&obj, id))
+                    .and_then(|bp| sync!(rt, util::drive(udisks2, &bp, id)))
+            })?;
+            smart_data(rt, &drive_obj)
+        })
     }
 }
 

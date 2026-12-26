@@ -72,7 +72,7 @@ pub fn handle_request(kind: Option<DisksRequestKind>) -> nng::Buffer {
         }
         Some(DisksRequestKind::Smart(req)) => {
             dbg_request_name = "Smart";
-            let smart_data = cache.smart_data(&req.id);
+            let smart_data = cache.smart_data(&req.id, req.diskseq);
             Response {
                 body: Some(ResponseBody::Disks(DisksResponse {
                     response: Some(DisksResponseKind::Smart(DiskOptionalSmartData {
