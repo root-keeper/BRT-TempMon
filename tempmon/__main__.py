@@ -5,9 +5,10 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import re
 import signal
-import sys
 import stat
+import sys
 
 from tempmon.settings import TempMonSettings
 from tempmon.i18n import set_language, tr
@@ -17,10 +18,37 @@ from tempmon.ui.main_window import TempMonMainWindow
 from tempmon import __app_name__, __author__, __version__
 
 
+def _remove_crashed_sockets(directory: int, lock: int) -> None:
+    """Only reclaim a previous lock holder's private sockets after its exit."""
+    previous = os.pread(lock, 12, 0)
+    if not re.fullmatch(rb"[1-9][0-9]{0,8}", previous):
+        return
+    pid = int(previous)
+    try:
+        os.stat(f"/proc/{pid}")
+    except FileNotFoundError:
+        pass
+    else:
+        return
+    pattern = re.compile(rf"tempmon-magpie-{pid}-[0-9a-f]{{8}}\.ipc")
+    for name in os.listdir(directory):
+        if pattern.fullmatch(name):
+            try:
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1:
+                    os.unlink(name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+
+
 def _acquire_lock():
     with private_directory(default_runtime_dir()) as directory:
-        raw = os.open("tempmon.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
-                      0o600, dir_fd=directory)
+        return _lock_in_directory(directory)
+
+
+def _lock_in_directory(directory: int):
+    raw = os.open("tempmon.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                  0o600, dir_fd=directory)
     try:
         info = os.fstat(raw)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -34,6 +62,10 @@ def _acquire_lock():
         # Older versions created a readable PID file under the user's umask.
         if stat.S_IMODE(info.st_mode) != 0o600:
             os.fchmod(raw, 0o600)
+        try:
+            _remove_crashed_sockets(directory, raw)
+        except OSError as exc:
+            logging.warning("Could not clean stale TempMon sockets: %s", exc)
         os.ftruncate(raw, 0)
         os.write(raw, str(os.getpid()).encode())
         return os.fdopen(raw, "r+")

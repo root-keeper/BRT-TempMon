@@ -1193,6 +1193,7 @@ class RuntimeTests(unittest.TestCase):
                 self.fail('Accepted foreign runtime')
 
     def test_crash_releases_lock(self):
+        import socket
         import subprocess
         import sys
         from tempmon.__main__ import _acquire_lock
@@ -1204,11 +1205,26 @@ class RuntimeTests(unittest.TestCase):
             with child:
                 try:
                     self.assertEqual(child.stdout.readline(), b'True\n')
+                    prefix = f'tempmon-magpie-{child.pid}-'
+                    stale = Path(root) / (prefix + '1234abcd.ipc')
+                    regular = Path(root) / (prefix + '1234abce.ipc')
+                    link = Path(root) / (prefix + '1234abcf.ipc')
+                    other = Path(root) / f'tempmon-magpie-{os.getpid()}-1234abcd.ipc'
+                    for name in (stale, other):
+                        with socket.socket(socket.AF_UNIX) as sock:
+                            sock.bind(str(name))
+                    regular.write_text('safe')
+                    link.symlink_to(other)
                     self.assertIsNone(_acquire_lock())
+                    self.assertTrue(stale.is_socket())
                 finally:
                     child.kill()
             with _acquire_lock():
                 self.assertEqual((Path(root) / 'tempmon.lock').read_text(), str(os.getpid()))
+                self.assertFalse(stale.exists())
+                self.assertTrue(other.is_socket())
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(regular.read_text(), 'safe')
 
 
 class LifecycleTests(unittest.TestCase):
