@@ -36,7 +36,7 @@ class DetectorTests(unittest.TestCase):
         self.assertAlmostEqual(t.run(7, 10, 7).minute_rate, 96/60)
         self.assertAlmostEqual(t.run(57, 0, 1).minute_rate, .5)
         self.assertIsNone(t.run(60, 200, .25).fast_rate)
-        self.assertEqual(len(t.d.points), 64)
+        self.assertEqual(t.d.count, 64)
 
     def test_minutes(self):
         for count in (1, 7, 8, 10):

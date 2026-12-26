@@ -141,6 +141,8 @@ class Sessions:
         self.names: dict[str, Key] = {}
         self.sequence = self.started = self.period = 0
         self.backend = self.boot = ""
+        self.counter_resets: set[Key] = set()
+        self.rejected_times: set[Key] = set()
         self.deltas: dict[Key, Delta] = {}
 
     def interrupt(self):
@@ -157,6 +159,8 @@ class Sessions:
     def update(self, batch, period_ms: int) -> bool:
         """Return False to keep the previous rows on a stale or repeated response."""
         self.deltas.clear()
+        self.counter_resets.clear()
+        self.rejected_times.clear()
         if batch is None or not batch.HasField("complete"):  # legacy backend
             self.active.clear()
             self.names.clear()
@@ -201,8 +205,14 @@ class Sessions:
                     or not disk.HasField("tx_bytes_total")):
                 acc.interrupt()
                 continue
+            previous = acc.last
             delta = acc.add(Sample(io.monotonic_ns, io.boottime_ns, disk.rx_bytes_total,
                                    disk.tx_bytes_total, io.io_ticks_ms), period_ms)
+            if previous is acc.last:
+                self.rejected_times.add(key)
+            elif (previous and
+                    (acc.last.written < previous.written or acc.last.read < previous.read)):
+                self.counter_resets.add(key)
             if delta:
                 self.deltas[key] = delta
         self.active, self.names = active, current

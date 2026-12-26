@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tempmon.collectors import CpuExtraCollector, DiskExtraCollector, GpuExtraCollector
 from tempmon.smart import Request, decode
+from tempmon.write_monitor import WriteMonitor
 from tempmon.disk_stats import Sessions
 from tempmon.magpie_client import MagpieClient, MagpieError
 from tempmon.models import (
@@ -152,6 +153,7 @@ class TelemetryWorker(QtCore.QObject):
         self._cpu_extra = CpuExtraCollector()
         self._gpu_extra = GpuExtraCollector()
         self.sessions = Sessions()
+        self.write_monitor = WriteMonitor()
         self._disk_rows: list[DiskSnapshot] = []
         self._disk_extra = DiskExtraCollector()
         self._gpu_hwmon_cache: dict[str, int | None] = {}
@@ -242,7 +244,14 @@ class TelemetryWorker(QtCore.QObject):
 
     @Slot(object, object)
     def reset_statistics(self, key, barrier):
+        previous = self.sessions.active.get(key)
         self.sessions.reset(key, barrier)
+        if previous is not self.sessions.active.get(key):
+            self.write_monitor.reset(key)
+
+    @Slot(object, object)
+    def configure_writes(self, default, overrides):
+        self.write_monitor.configure(default, overrides)
 
     @Slot()
     def _poll_once(self) -> None:
@@ -532,12 +541,19 @@ class TelemetryWorker(QtCore.QObject):
         listing = getattr(m_disks, "listing", None)
         old_names = self.sessions.names.copy()
         fresh = self.sessions.update(listing, self._interval_ms)
+        try:
+            writes = self.write_monitor.update(self.sessions, fresh, self._interval_ms)
+        except Exception:
+            writes = {}
+            for key in list(self.write_monitor.devices):
+                self.write_monitor.reset(key)
         for name, key in old_names.items():
             if self.sessions.names.get(name) != key:
                 self.history.disk_busy.pop(name, None)
         disks: list[DiskSnapshot] = []
         if not fresh:
-            disks = [replace(row, statistics=self.sessions.view(row.disk_id), io_stale=True)
+            disks = [replace(row, writes=writes.get(row.disk_id),
+                             statistics=self.sessions.view(row.disk_id), io_stale=True)
                      for row in self._disk_rows]
         for md in sorted(m_disks if fresh else (), key=lambda x: (not x.is_system, x.id)):
             temp_c = (
@@ -560,6 +576,7 @@ class TelemetryWorker(QtCore.QObject):
                 DiskSnapshot(
                     disk_id=md.id,
                     statistics=self.sessions.view(md.id),
+                    writes=writes.get(md.id),
                     model=md.model.strip() if md.HasField("model") and md.model.strip() else md.id,
                     kind=kind_str,
                     capacity_bytes=int(md.capacity_bytes) if md.capacity_bytes > 0 else None,

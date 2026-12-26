@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tempmon.write_detector import Observation
 from tempmon.disk_stats import Statistics
 from tempmon.i18n import tr
 
@@ -190,6 +191,7 @@ class DiskSnapshot:
     rotation_rate: int | None = None
     power_state: str | None = None
     statistics: Statistics | None = None
+    writes: Observation | None = None
     io_stale: bool = False
     generation: tuple | None = None
 

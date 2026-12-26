@@ -892,3 +892,33 @@ class LinuxTests(unittest.TestCase):
         self.assertIsNone(win._smart_dialog)
         self.assertEqual(client.get_disk_smart.call_count, 3)
         self.assertEqual(client.get_disks.call_count, n)
+
+    def test_write_worker_hidden(self):
+        from test_disk_stats import batch, M, NS
+        from tempmon.magpie_client import DiskBatch
+        from tempmon.write_detector import PROFILES
+        w, client, frames = self.polling_worker()
+        w.set_view_flags(False, {}, False, False)
+        client.get_gpus.return_value = {}
+        w._disk_extra.collect = Mock(return_value=disk_extra.DiskExtraData())
+        w.configure_writes(PROFILES["normal"], {})
+
+        def poll(n):
+            client.get_disks.return_value = DiskBatch(batch(n, ("a", 1, 0, n*70*M, 0)))
+            w._poll_once()
+            return frames[-1].disks[0]
+
+        for i in range(1, 33):
+            row = poll(i)
+        self.assertTrue(row.writes.entered)
+        self.assertFalse(poll(32).writes.entered)
+        w.reset_statistics(row.statistics.key, 32*NS)
+        self.assertEqual(poll(33).writes.fast_ns, 0)
+        with patch.object(w.write_monitor, "update", side_effect=ValueError):
+            row = poll(34)
+        self.assertIsNone(row.writes)
+        self.assertEqual(row.statistics.session[1], 70*M)
+        self.assertEqual(client.get_disks.call_count, 35)
+        self.assertEqual(w._disk_extra.collect.call_count, 34)
+        client.get_disk_smart.assert_not_called()
+        client.get_fans.assert_not_called()

@@ -1,4 +1,5 @@
 """Passive block-write observations for one generation. Source time in ns, rates in MiB/s."""
+from array import array
 from collections import deque
 from dataclasses import dataclass
 from math import isfinite
@@ -71,13 +72,15 @@ class Detector:
         self.thresholds = limits.thresholds(None)
         self.episode = 0
         self.burst = self.sustained = False
-        self.points = deque(maxlen=64)
+        # Source counters and timestamps are uint64. Keep one point before the cut.
+        self.times = array("Q", [0]) * 64
+        self.bytes = array("Q", [0]) * 64
         self.minutes = deque(maxlen=10)
         self.gap()
 
     def gap(self):
         """Keep learned history and unconfirmed episode across a short interruption."""
-        self.points.clear()
+        self.count = self.head = self.covered = 0
         self.minutes.clear()
         self.total = self.boundary = self.minute_start = 0
         self.carry = 0
@@ -91,8 +94,7 @@ class Detector:
             self.key, self.episode, entered, self.burst, self.sustained,
             self.fast, self.minutes[-1][0] if self.minutes else None,
             self.thresholds, self.base, len(self.history),
-            self.points[-1][0] - self.points[0][0] if self.fast is None and self.points else
-            (FAST if self.fast is not None else 0), len(self.minutes), high,
+            self.covered, len(self.minutes), high,
             bool(self.low_minutes or self.low_since is not None))
 
     def add(self, end, duration, written):
@@ -101,13 +103,16 @@ class Detector:
         if not 0 < duration <= 15 * NS or written < 0:
             self.gap()
             return self.view()
-        if self.points and self.points[-1][0] != start:
+        if self.count and self.times[self.head] != start:
             self.gap()
-        if not self.points:
-            self.points.append((start, 0))
+        if not self.count:
+            self.times[0], self.bytes[0] = start, 0
+            self.count = 1
             self.boundary = start + MINUTE
         self.total += written
-        self.points.append((end, self.total))
+        self.head = (self.head + 1) % 64
+        self.times[self.head], self.bytes[self.head] = end, self.total
+        self.count = min(64, self.count + 1)
         previous = self.episode
         self._slide(end)
         self.exclude |= bool(previous or self.burst or self.candidate)
@@ -130,15 +135,18 @@ class Detector:
 
     def _slide(self, end):
         left = end - FAST
-        points = self.points
-        while points[1][0] <= left:
-            points.popleft()
-        t, value = points[0]
-        if t > left or len(points) < 4:
+        first = (self.head + 1 - self.count) % 64
+        while self.times[(first + 1) % 64] <= left:
+            first = (first + 1) % 64
+            self.count -= 1
+        t, value = self.times[first], self.bytes[first]
+        self.covered = min(FAST, end - t)
+        if t > left or self.count < 4:
             self.fast = self.low_since = None
             self.candidate = False
             return
-        t1, next_value = points[1]
+        second = (first + 1) % 64
+        t1, next_value = self.times[second], self.bytes[second]
         clipped = (next_value - value) * (left - t) / (t1 - t)
         self.fast = (self.total - value - clipped) / (30 * MIB)
         threshold = self.thresholds[0]
