@@ -1280,12 +1280,22 @@ class TelemetryProfileTests(unittest.TestCase):
         from tempmon.magpie_client import MagpieClient
         from tempmon.proto import ipc_pb2
         client = MagpieClient(Path('fake'))
-        req = ipc_pb2.Request()
-        req.get_disks.smart.id = 'd' * 4096
+        # Pad a read with one unknown field. REQ0 also sends a four-byte ID.
         with patch.object(client, '_ensure_connected_locked') as connect:
-            with self.assertRaisesRegex(MagpieError, 'limit'):
-                client._send_request(req)
-            connect.assert_not_called()
+            good = ipc_pb2.Response()
+            good.cpu.cpu.CopyFrom(wire(cpu_pb2.Cpu, total_usage_percent=10))
+            connect.return_value.request.return_value = good.SerializeToString()
+            for size in (4091, 4092, 4093, 4096, 4097):
+                length = size - 5
+                padding = bytes([128 | (length & 127), length >> 7]) + b'x' * length
+                req = ipc_pb2.Request.FromString(b'\x22\x00\x7a' + padding)
+                self.assertEqual(req.ByteSize(), size)
+                if size <= 4092:
+                    self.assertEqual(client._send_request(req), good)
+                else:
+                    with self.assertRaisesRegex(MagpieError, 'limit'):
+                        client._send_request(req)
+            self.assertEqual(connect.call_count, 2)
 
     def test_reply_budget_on_real_socket(self):
         from tempmon.nng_ipc import NngReqSocket, _nng, NngSocket

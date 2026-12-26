@@ -259,7 +259,8 @@ class MagpieClient:
 
     def _send_request(self, req: ipc_pb2.Request) -> ipc_pb2.Response:
         payload = req.SerializeToString()
-        if len(payload) > 4096:
+        # NNG counts the four-byte REQ0 request ID against the 4096-byte receive limit.
+        if len(payload) + 4 > 4096:
             raise MagpieRefusal("Request exceeds telemetry limit")
         with self._lock:
             last_err: Exception | None = None
