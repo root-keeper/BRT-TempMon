@@ -2,7 +2,9 @@
 
 Obtain tempmon-2.1.0-source.tar.xz beside the two DEBs. Verify the release
 SHA256SUMS before extracting. In the extracted directory check
-`sha256sum -c SHA256SUMS`. SOURCE_COMMIT identifies the TempMon revision.
+`sha256sum --strict -c SHA256SUMS.sha256` to detect a damaged manifest,
+then `sha256sum --strict -c SHA256SUMS` to check the files.
+SOURCE_COMMIT identifies the TempMon revision.
 Cargo.lock pins package digests. The registry includes Linux archives and
 resolution metadata for other lock targets. The UPower directory preserves
 the MPL sources and original manifest alongside its standalone manifest.

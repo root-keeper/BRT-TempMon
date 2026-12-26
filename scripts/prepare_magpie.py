@@ -22,7 +22,8 @@ offline = os.environ.get('MAGPIE_OFFLINE') == '1'
 if offline and ((ROOT / 'SOURCE_COMMIT').exists() or (ROOT / 'inputs/registry').exists()):
     if not (ROOT / 'SHA256SUMS').is_file():
         sys.exit('Missing offline input SHA256SUMS')
-    subprocess.run(['sha256sum', '--quiet', '-c', 'SHA256SUMS'], cwd=ROOT, check=True)
+    for manifest in ('SHA256SUMS.sha256', 'SHA256SUMS'):
+        subprocess.run(['sha256sum', '--strict', '--quiet', '-c', manifest], cwd=ROOT, check=True)
 if not archive.exists():
     if offline:
         sys.exit(f'Missing offline input {archive}')

@@ -121,6 +121,9 @@ offline = true
             if path.is_file() and path != dest / 'SHA256SUMS':
                 print(hashlib.sha256(path.read_bytes()).hexdigest(), ' ' + str(path.relative_to(dest)), file=sums)
 
+    digest = hashlib.sha256((dest / 'SHA256SUMS').read_bytes()).hexdigest()
+    (dest / 'SHA256SUMS.sha256').write_text(f'{digest}  SHA256SUMS\n')
+
 
 if __name__ == '__main__':
     stage(Path(sys.argv[1]), Path(sys.argv[2]))
