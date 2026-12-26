@@ -10,6 +10,8 @@ experimental Windows implementation is preserved alongside it.
 The application runs unprivileged, keeps telemetry processing local, and displays
 unavailable readings as `N/A` in English or `н/д` in Russian.
 
+[Install on Debian 13 or 14](#install-or-upgrade-on-debian-amd64) · [Corresponding source](#corresponding-source-for-linux-210) · [Описание и установка на русском](docs/RELEASE_NOTES_2.1.0_RU.md)
+
 ## Linux disk statistics
 
 Open **Drives → Statistics** (**Накопители → Статистика**) on any drive.
@@ -87,9 +89,11 @@ never limits writes or controls processes and makes no extra SMART requests.
 
 The tray identifies the hottest GPU and flags stale readings. Temperature
 alerts work independently for each GPU. TempMon limits detailed GPU and fan
-polling while you work. Expand a drive to inspect its session statistics or
-read cached SMART data. Optional write warnings and a diagnostic export help
-you investigate unexpected activity. See the [changelog](CHANGELOG.md).
+polling while you work. Use **Drives → Statistics** to compare read and write
+rates with session totals. **Details → SMART** shows available NVMe wear,
+spare capacity and ATA attributes from UDisks2. Enable write warnings to
+detect bursts and sustained activity. Export a JSON snapshot from the tray
+to investigate a drive without sharing direct identifiers. See the [changelog](CHANGELOG.md).
 
 ### Language
 
@@ -132,6 +136,14 @@ Settings, save, then enable it again.
 
 To uninstall, disable autostart, quit TempMon and run `sudo apt remove tempmon`.
 Your personal settings remain in the XDG configuration directory.
+
+### Corresponding source for Linux 2.1.0
+
+Both Debian builds use the same [source archive](https://github.com/root-keeper/BRT-TempMon/releases/download/v2.1.0/tempmon-2.1.0-source.tar.xz).
+Download it with [SHA256SUMS](https://github.com/root-keeper/BRT-TempMon/releases/download/v2.1.0/SHA256SUMS).
+The archive includes the offline Cargo inputs and records the tested revision in
+`SOURCE_COMMIT`. Follow [REBUILD.md](REBUILD.md) to verify the internal manifests,
+build offline or relink with a modified udisks2 library.
 
 ## Real-world use case
 
@@ -453,6 +465,11 @@ General Public License, version 3 or (at your option) any later version
 GPLv3 text is in [LICENSE](LICENSE); the version-or-later notice is in
 [COPYRIGHT](COPYRIGHT). The project is based on the TempMon project and is
 authored and maintained by **ByReT (FqU)**.
+
+The Debian packages install the component index at
+`/usr/share/doc/tempmon/COMPONENTS.txt`. It includes the MIT text for
+drm-fourcc and the MPL-2.0 notices for UPower. The source archive includes
+the editable UPower files and udisks2 sources under LGPL-2.1.
 
 Third-party components retain their original licenses and copyrights and are not
 relicensed by BRT™ TempMon. Magpie and its bundled nvtop component are licensed
