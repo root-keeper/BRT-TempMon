@@ -13,3 +13,11 @@ required = ['Staysail Systems', 'Capitar IT Group', 'Ilya Zlobintsev',
 missing = [s for s in required if s.encode() not in data]
 if missing:
     sys.exit('Missing notices: ' + ', '.join(missing))
+
+# Recompute only after reviewing the full locked graph and all nested notices.
+import hashlib
+expected = 'a674d261a860bfd5f0c95d4972d823e4b1039c83e27a2cccfbc26c7680b069a8'
+if hashlib.sha256(data).hexdigest() != expected:
+    sys.exit('Linux notice bundle differs from the reviewed inputs')
+if not any(p.stat().st_size for p in (root / 'rust').glob('COPYRIGHT*')):
+    sys.exit('Missing Rust standard library notices')

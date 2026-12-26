@@ -37,3 +37,28 @@ Each path is relative to the repository at the crate's .cargo_vcs_info.json revi
 - fluent-langneg https://github.com/projectfluent/fluent-langneg-rs/blob/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-MIT
 - intl_pluralrules https://github.com/zbraniecki/pluralrules/blob/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-MIT
 - drm-fourcc https://github.com/danielzfranklin/drm-fourcc-rs/tree/7b9f80060ffd4b35cd236437e65a17fb517d163c
+
+## Data provenance and generated files
+
+The PCI and USB files match the following systemd imports byte for byte.
+The source archive includes these editable tables and generate_hwdb.py.
+TempMon converts the two 20-* files into the separate SQLite hw.db.
+The generator does not read the Wi-Fi table.
+
+- PCI https://github.com/systemd/systemd/blob/0453506073c2fb9ece6c45f9cde3ddcdf210e5ef/hwdb.d/20-pci-vendor-model.hwdb
+- USB https://github.com/systemd/systemd/blob/b8fbcbf2b7486d78d7e0449dfe190131ac5b8b1c/hwdb.d/20-usb-vendor-model.hwdb
+
+The systemd project defaults to LGPL-2.1-or-later where unspecified.
+See https://github.com/systemd/systemd/blob/0453506073c2fb9ece6c45f9cde3ddcdf210e5ef/LICENSES/README.md
+The imported identifiers have separate terms. We select GPL-2.0-or-later
+from GPL-2.0-or-later OR BSD-3-Clause for both ID databases.
+PCI ID Project compilation and formatting copyright Martin Mares and
+Albert Pool. See the 19 June 2026 terms at
+https://github.com/pciutils/pciids/blob/a18f209e399409fd11c5da6898c567766d901663/pci.ids
+USB ID Repository copyright Stephen J. Gowdy and contributions by volunteers.
+See https://usb-ids.gowdy.us/ for the database and generated file terms.
+These references describe the underlying projects. The imported hwdb files
+are the pinned inputs, not downloads of today's ID lists.
+
+Rust standard library notices are provided separately in the Rust documentation
+installed beside this index. The development tools themselves are separate.
