@@ -348,8 +348,8 @@ cd BRT-TempMon
 
 The first Magpie build needs network access to fetch pinned Cargo crates and the
 pinned nvtop source tarball (verified against its SHA-256 in
-`third_party/magpie/VERSION.json` and `nvtop.json`). After caches are populated,
-`MAGPIE_OFFLINE=1 ./scripts/build_magpie.sh` builds without network access.
+`third_party/magpie/VERSION.json` and `nvtop.json`). With the source archive or verified inputs in inputs/,
+`MAGPIE_OFFLINE=1 ./scripts/build_magpie.sh` builds without network access. See [REBUILD.md](REBUILD.md).
 
 ### User-level installation (no root)
 
@@ -456,8 +456,8 @@ authored and maintained by **ByReT (FqU)**.
 
 Third-party components retain their original licenses and copyrights and are not
 relicensed by BRT™ TempMon. Magpie and its bundled nvtop component are licensed
-under GPL-3.0-or-later. The hardware name database is distributed under
-GPL-2.0-only / LGPL-2.1-or-later, with linux-hardware.org Wi-Fi name data under
+under GPL-3.0-or-later. The hardware database includes the upstream texts for
+GPLv2 and LGPLv2.1, with linux-hardware.org Wi-Fi name data under
 CC BY 4.0. LibreHardwareMonitor is licensed under MPL-2.0 and is used only by the
 experimental Windows implementation. Full notices and license texts are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),

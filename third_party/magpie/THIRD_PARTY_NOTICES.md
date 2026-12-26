@@ -34,3 +34,4 @@ BRT™ TempMon's own code is licensed under `GPL-3.0-or-later` (Copyright (c) 20
 The Linux package includes COMPONENTS.txt with the Cargo index, nested grants, native notices and schema headers. Generated bindings omit some original headers. See scripts/component_notices.py in the project root.
 - 2026-12-26 [0003-reply-ownership](patches/0003-reply-ownership.patch) — Retain the NNG reply allocation through every send result.
 - 2026-12-26 [0004-telemetry-profile](patches/0004-telemetry-profile.patch) — Limit requests to telemetry and bound NNG operations.
+- 2026-12-26 [0005-offline-native](patches/0005-offline-native.patch) — Verify local nvtop content and replay native patches without HTTP.

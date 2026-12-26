@@ -94,8 +94,6 @@ def generate():
     spec = json.loads((nv / 'nvtop.json').read_text())
     yield ('nvtop ' + spec['directory'] + ' ' + spec['source-hash']).encode()
     path = Path(os.environ.get('NVTOP_ARCHIVE', INPUT / 'nvtop.tar.gz'))
-    if not path.exists() and "NVTOP_ARCHIVE" not in os.environ:
-        path = M / "target/release/build/native" / spec["source-url"].split("/")[-1]
     with tarfile.open(checked(path, spec['source-hash'])) as tar:
         for member in tar:
             if member.isfile() and member.name.endswith(('.c', '.h')):

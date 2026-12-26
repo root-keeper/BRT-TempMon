@@ -31,7 +31,14 @@ udisks2 = { path = "udisks2-0.3.1" }
 ```
 
 Run `(cd third_party/magpie/src && cargo update --offline -p udisks2)`
-to refresh the local lock and repeat the Magpie build to relink the executable.
+to refresh the local lock. Run the following in the modified source root.
+
+```sh
+(cd third_party/magpie/src && cargo build --frozen --release)
+mkdir -p bin
+cp third_party/magpie/src/target/release/magpie bin/tempmon-magpie
+```
+
 Use the resulting bin/tempmon-magpie with TEMPMON_MAGPIE_BIN. Keep modified
 builds separate from release originals. The library license permits changes
 under its terms. No project restriction prevents debugging those changes.
