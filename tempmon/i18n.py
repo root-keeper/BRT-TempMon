@@ -17,6 +17,8 @@ def tr(message: str, *args: object) -> str:
 
 
 _RU = {
+    "Could not save settings. Previous settings are still active.":
+        "Не удалось сохранить настройки. Действуют прежние настройки.",
     "De-identified diagnostic export": "Обезличенный диагностический экспорт",
     "Save": "Сохранить",
     "All drives": "Все накопители",

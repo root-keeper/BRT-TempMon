@@ -48,6 +48,66 @@ class LinuxTests(unittest.TestCase):
         i18n.set_language("en", "ru_RU")
         TempMonSettings(language="en").save()
 
+    def test_numeric_preferences(self):
+        target = config_file_path()
+        for value in ('NaN', 'Infinity', '-Infinity', '1e500', '1e-500', 'false', '49', '111'):
+            with self.subTest(value=value):
+                target.write_text('{"theme_mode":"dark","cpu_crit_temp":' + value + ',"update_interval_ms":true}')
+                settings = TempMonSettings.load()
+                self.assertEqual(settings.cpu_crit_temp, 85)
+                self.assertEqual(settings.update_interval_ms, 1000)
+                self.assertEqual(settings.theme_mode, 'dark')
+        for raw in ('[]', '{"language":"ru"}' + ' ' * 1_100_000):
+            target.write_text(raw)
+            self.assertEqual(TempMonSettings.load(), TempMonSettings())
+
+    def test_fractional_preferences(self):
+        from tempmon.ui.settings_dialog import SettingsDialog
+        s = TempMonSettings(cpu_crit_temp=85.5, gpu_crit_temp=90.123456, ram_crit_pct=90.7)
+        dlg = SettingsDialog(s, False)
+        dlg.cmb_language.setCurrentIndex(dlg.cmb_language.findData('ru'))
+        dlg.apply_to(s)
+        self.assertEqual((s.cpu_crit_temp, s.gpu_crit_temp, s.ram_crit_pct), (85.5, 90.123456, 90.7))
+        dlg.deleteLater()
+
+    def test_atomic_preferences(self):
+        target = config_file_path()
+        before = target.read_bytes()
+        for fault in (patch('os.write', return_value=1), patch('os.replace', side_effect=PermissionError())):
+            with fault, self.assertRaises(OSError):
+                TempMonSettings(language='ru').save()
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(list(target.parent.iterdir()), [target])
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(ValueError):
+            TempMonSettings(ram_crit_pct=float('nan')).save()
+
+    def test_settings_failure_preserves_state(self):
+        win = self.window_with_mock_worker()
+        emitted = []
+        win._req_interval.connect(emitted.append)
+        win._req_writes.connect(lambda *args: emitted.append(args))
+        win.settings.write_mode = 'alerts'
+        win._write_overrides['test'] = {}
+        original = win.settings
+        with patch.object(QtWidgets.QMessageBox, 'warning') as warning, patch.object(
+                TempMonSettings, 'save', side_effect=PermissionError()):
+            win.cpu_card.set_expanded(True)
+            win._on_section_toggled('cpu', True)
+            self.assertFalse(win.cpu_card.is_expanded())
+            def accept():
+                dlg = self.app.activeModalWidget()
+                dlg.writes.write_mode = 'off'
+                dlg.spin_interval.setValue(2500)
+                dlg.accept()
+            QtCore.QTimer.singleShot(0, accept)
+            win.open_settings()
+            self.assertEqual(warning.call_count, 2)
+        self.assertIs(win.settings, original)
+        self.assertIn('test', win._write_overrides)
+        self.assertEqual(win.settings.update_interval_ms, 1000)
+        self.assertEqual(emitted, [])
+
     def test_catalog(self):
         keys = set()
         for path in Path(i18n.__file__).parent.rglob("*.py"):

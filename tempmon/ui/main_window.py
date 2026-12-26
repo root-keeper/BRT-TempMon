@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 import time
 from pathlib import Path
 
@@ -238,11 +239,26 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         is_vis = self.isVisible() if visible is None else visible
         self._req_view_flags.emit(is_vis, *self._gpu_view_flags())
 
+    def _persist(self, candidate: TempMonSettings) -> bool:
+        try:
+            candidate.save()
+        except (OSError, ValueError):
+            QtWidgets.QMessageBox.warning(
+                self, tr("Settings"), tr("Could not save settings. Previous settings are still active."))
+            return False
+        self.settings = candidate
+        return True
+
     @Slot(str, bool)
     def _on_section_toggled(self, key: str, expanded: bool) -> None:
         store_key = "gpu" if key.startswith("gpu:") else key
-        self.settings.expanded_sections[store_key] = expanded
-        self.settings.save()
+        candidate = deepcopy(self.settings)
+        candidate.expanded_sections[store_key] = expanded
+        if not self._persist(candidate):
+            for card in (self.cpu_card, self.mem_card, self.disks_card, *self._gpu_cards.values()):
+                if card.key == key:
+                    card.set_expanded(not expanded)
+            return
         self._sync_view_flags()
         if self._last_good is not None and (expanded or key == "disks"):
             self._render_cards(self._last_good)
@@ -584,7 +600,10 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             previous = self.settings.language
             previous_config = self._write_config()
             previous_alerts = self.settings.write_mode, self.settings.alerts_enabled
-            want_autostart = dlg.apply_to(self.settings)
+            candidate = deepcopy(self.settings)
+            want_autostart = dlg.apply_to(candidate)
+            if not self._persist(candidate):
+                return
             self.disks_card.writes_enabled = self.settings.write_mode != "off"
             if self.settings.write_mode == "off":
                 self._write_overrides.clear()
@@ -594,7 +613,6 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             if config != previous_config or previous_alerts != (
                     self.settings.write_mode, self.settings.alerts_enabled):
                 self._write_after = time.monotonic()
-            self.settings.save()
             if previous != self.settings.language:
                 self._retranslate()
             if want_autostart != autostart_desktop_path().exists():
