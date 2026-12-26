@@ -23,7 +23,7 @@ pub use nng_c_sys::nng_log_level::*;
 pub use nng_c_sys::*;
 use prost::bytes::buf::UninitSlice;
 use prost::bytes::BufMut;
-use std::mem::ManuallyDrop;
+
 
 pub const NNG_OK: i32 = 0;
 
@@ -47,9 +47,9 @@ impl Buffer {
         }
     }
 
-    pub fn leak(self) -> (*mut u8, usize) {
-        let this = ManuallyDrop::new(self);
-        (this.ptr, this.capacity)
+    pub fn send(self, socket: nng_socket) -> i32 {
+        // NNG 1.12.4 copies the payload. Without ALLOC we own it on every return.
+        unsafe { nng_send(socket, self.ptr.cast(), self.len, 0) }
     }
 }
 
@@ -111,5 +111,63 @@ pub extern "C" fn nng_log_fn(
             log::debug!("{:?}: {:?}", message_id, message);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+pub use ownership::{nng_alloc, nng_free, nng_send};
+
+#[cfg(test)]
+mod ownership {
+    use super::*;
+    use std::{cell::RefCell, collections::HashMap, ffi::c_void};
+
+    #[derive(Default)]
+    struct Trace {
+        live: HashMap<usize, usize>,
+        sent: usize,
+        freed: usize,
+        result: i32,
+    }
+
+    thread_local! { static TRACE: RefCell<Trace> = RefCell::default(); }
+
+    pub unsafe fn nng_alloc(size: usize) -> *mut c_void {
+        let ptr = nng_c_sys::nng_alloc(size);
+        TRACE.with_borrow_mut(|t| assert_eq!(t.live.insert(ptr as usize, size), None));
+        ptr
+    }
+
+    pub unsafe fn nng_free(ptr: *mut c_void, size: usize) {
+        TRACE.with_borrow_mut(|t| {
+            assert_eq!(t.live.remove(&(ptr as usize)), Some(size));
+            t.freed += 1;
+        });
+        nng_c_sys::nng_free(ptr, size);
+    }
+
+    pub unsafe fn nng_send(_: nng_socket, ptr: *mut c_void, len: usize, flags: i32) -> i32 {
+        let result = TRACE.with_borrow_mut(|t| {
+            assert_eq!(t.live[&(ptr as usize)], len);
+            t.sent += 1;
+            t.result
+        });
+        if result == NNG_OK && flags & NNG_FLAG_ALLOC != 0 {
+            nng_free(ptr, len);
+        }
+        result
+    }
+
+    #[test]
+    fn reply_ownership() {
+        for result in [NNG_OK, NNG_ENOMEM, NNG_ECLOSED] {
+            TRACE.set(Trace { result, ..Trace::default() });
+            for _ in 0..1000 {
+                crate::handle_request(&[], nng_socket { id: 0 });
+            }
+            TRACE.with_borrow(|t| {
+                assert_eq!((t.sent, t.freed, t.live.len()), (1000, 1000, 0), "rc={result}");
+            });
+        }
     }
 }

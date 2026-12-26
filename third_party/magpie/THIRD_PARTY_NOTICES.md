@@ -32,3 +32,4 @@ open-source projects:
 BRT™ TempMon's own code is licensed under `GPL-3.0-or-later` (Copyright (c) 2026 ByReT (FqU); see `LICENSE` and `COPYRIGHT` in repository root). Magpie, nvtop and the other third-party components remain under their original licenses and copyrights and are not relicensed. Protobuf definitions in `tempmon/proto/` are generated directly from Magpie's original `.proto` files (`third_party/magpie/src/types/src/*.proto`) with attribution supplied separately in COMPONENTS.txt.
 
 The Linux package includes COMPONENTS.txt with the Cargo index, nested grants, native notices and schema headers. Generated bindings omit some original headers. See scripts/component_notices.py in the project root.
+- 2026-12-26 [0003-reply-ownership](patches/0003-reply-ownership.patch) — Retain the NNG reply allocation through every send result.

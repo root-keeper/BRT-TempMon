@@ -144,15 +144,7 @@ fn handle_request(request_data: &[u8], socket: nng::nng_socket) {
         }
     };
 
-    let (response, response_len) = response.leak();
-    let res = unsafe {
-        nng::nng_send(
-            socket,
-            response as *mut _,
-            response_len,
-            nng::NNG_FLAG_ALLOC,
-        )
-    };
+    let res = response.send(socket);
     match res {
         nng::NNG_OK => {}
         nng::NNG_EAGAIN => {
