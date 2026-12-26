@@ -19,7 +19,9 @@ if (pin['sha256'], pin['source_url']) != (spec['source-hash'], spec['source-url'
 
 archive = Path(sys.argv[1])
 offline = os.environ.get('MAGPIE_OFFLINE') == '1'
-if offline and (ROOT / 'SHA256SUMS').exists():
+if offline and ((ROOT / 'SOURCE_COMMIT').exists() or (ROOT / 'inputs/registry').exists()):
+    if not (ROOT / 'SHA256SUMS').is_file():
+        sys.exit('Missing offline input SHA256SUMS')
     subprocess.run(['sha256sum', '--quiet', '-c', 'SHA256SUMS'], cwd=ROOT, check=True)
 if not archive.exists():
     if offline:

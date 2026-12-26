@@ -27,7 +27,7 @@ def stage(dest, nvtop):
     dest.mkdir()
     export(ROOT, rev, dest, [
         'LICENSE', 'COPYRIGHT', 'CHANGELOG.md', 'README.md', 'THIRD_PARTY_NOTICES.md',
-        'REBUILD.md', 'tempmon', 'tempmon_linux.py', 'assets/tempmon.svg', 'integration',
+        'REBUILD.md', 'docs/storage-example.json', 'tempmon', 'tempmon_linux.py', 'assets/tempmon.svg', 'integration',
         '*_linux.sh', 'third_party/magpie', 'scripts/*.sh', 'scripts/*.py', 'tests',
         ':!scripts/run_benchmarks.py'])
     (dest / 'SOURCE_COMMIT').write_text(rev + '\n')
@@ -71,7 +71,9 @@ def stage(dest, nvtop):
     manifest.write_text(manifest.read_text().replace('serde.workspace = true',
                         'serde = { version = "1.0", features = ["derive"] }')
                         .replace('zbus.workspace = true', 'zbus = "5.14.0"'))
-    (up / '.cargo-checksum.json').write_text('{"files":{},"package":null}')
+    checks = {str(f.relative_to(up)): hashlib.sha256(f.read_bytes()).hexdigest()
+              for f in sorted(up.rglob('*')) if f.is_file()}
+    (up / '.cargo-checksum.json').write_text(json.dumps({'files': checks, 'package': None}))
     (dest / '.cargo').mkdir()
     (dest / '.cargo/config.toml').write_text(f"""
 [source.crates-io]
