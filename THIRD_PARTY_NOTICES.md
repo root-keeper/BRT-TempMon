@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-BRT™ TempMon (Linux 2.0.1, experimental Windows 2.0.0) (Copyright (C) 2026 ByReT (FqU)) integrates and redistributes
+BRT™ TempMon (Linux 2.1.0, experimental Windows 2.0.0) (Copyright (C) 2026 ByReT (FqU)) integrates and redistributes
 components from the following open-source projects.
 
 ## 1. Magpie (Mission Center Data Gatherer / `gng`)
