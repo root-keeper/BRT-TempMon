@@ -34,6 +34,21 @@ Use the bundled Magpie sources with the default `tempmon-storage` feature.
 The optional proto2 extension requires a matching backend and Linux
 `diskseq` for session statistics. Older backends retain basic telemetry.
 
+### De-identified diagnostic export (Linux development branch)
+
+Right-click the tray icon and open **De-identified diagnostic export**
+(**Обезличенный диагностический экспорт**). Pick one drive or **All drives**.
+Review the JSON under Details before saving. The file captures the selection
+at that moment, even if a drive disconnects while the save dialog is open.
+TempMon uses RAM only for the snapshot, including any previously requested
+SMART data. It never refreshes SMART for export.
+
+The file can still identify a system indirectly through model, capacity,
+time and usage. Review it before sharing. Choosing a location can wake a
+drive. Use a regular file in a trusted directory without symbolic links.
+See the [schema and safety notes](docs/storage-export.md) and
+[synthetic example](docs/storage-example.json).
+
 ### Passive write warnings (development branch)
 
 Open **Settings → Drive write warnings**. The default is **Off**. **Card only**

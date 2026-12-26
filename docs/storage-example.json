@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "tempmon_version": "2.0.1",
+  "generated_utc": "2026-12-26T00:00:00Z",
+  "poll_interval_ms": 1000,
+  "telemetry_age_s": 1,
+  "state": "valid",
+  "disks": [
+    {
+      "id": "disk_1",
+      "model": "Samsung SSD 980 PRO 1TB",
+      "reported_kind": "SSD",
+      "smart_interface": "NVMe",
+      "capacity_bytes": 1000000000000,
+      "temperature_c": 0,
+      "state": "valid",
+      "block_io": {
+        "state": "valid",
+        "elapsed_ns": 4000000000,
+        "covered_ns": 1000000000,
+        "busy_covered_ns": 1000000000,
+        "gaps": 1,
+        "busy_clipped_intervals": 0,
+        "busy_average_pct": 0.0,
+        "busy_maximum_pct": 0.0,
+        "read": {
+          "session_bytes": 0,
+          "kernel_bytes": "9223372036854775821",
+          "minimum_bytes_per_s": 0.0,
+          "average_bytes_per_s": 0.0,
+          "maximum_bytes_per_s": 0.0
+        },
+        "write": {
+          "session_bytes": 42,
+          "kernel_bytes": 42,
+          "minimum_bytes_per_s": 0.0,
+          "average_bytes_per_s": 0.0,
+          "maximum_bytes_per_s": 0.0
+        }
+      },
+      "smart": {
+        "state": "valid",
+        "interface": "NVMe",
+        "updated_unix_s": 1798243190,
+        "received_unix_s": 1798243199,
+        "source_age_s": 10,
+        "receipt_age_s": 1,
+        "partial": true,
+        "truncated": false,
+        "cache_empty": false,
+        "source_changed": false,
+        "cache_stale": false,
+        "powered_seconds": 0,
+        "test_result": null,
+        "test_remaining_pct": null,
+        "spare_pct": null,
+        "spare_threshold_pct": null,
+        "used_pct": null,
+        "media_errors": null,
+        "unsafe_shutdowns": null,
+        "power_cycles": null,
+        "controller_busy_minutes": null,
+        "error_log_entries": null,
+        "host_read_bytes": null,
+        "host_write_bytes": "9223372036854775821",
+        "composite_k": null,
+        "warning_threshold_k": null,
+        "critical_threshold_k": null,
+        "warning_minutes": null,
+        "critical_minutes": null,
+        "sensors_k": [
+          300,
+          null
+        ],
+        "sensors_indexed": false,
+        "warnings": [
+          "spare",
+          "unknown"
+        ]
+      },
+      "write_detector": {
+        "mode": "card",
+        "sensitivity": "normal",
+        "burst_min_mib_per_s": 64,
+        "burst_factor": 8,
+        "sustained_min_mib_per_s": 8,
+        "sustained_factor": 4,
+        "state": "uncertain",
+        "baseline_mib_per_s": null,
+        "learning": true,
+        "eligible_minutes": 0,
+        "burst_covered_ns": 0,
+        "covered_minutes": 0,
+        "elevated_minutes": 0,
+        "burst_mib_per_s": null,
+        "last_minute_mib_per_s": null,
+        "burst_threshold_mib_per_s": 64,
+        "sustained_threshold_mib_per_s": 8,
+        "episode": "idle",
+        "reasons": []
+      }
+    },
+    {
+      "id": "disk_2",
+      "model": "Samsung SSD 870 EVO 1TB",
+      "reported_kind": "SSD",
+      "smart_interface": "ATA",
+      "capacity_bytes": 1000000000000,
+      "temperature_c": 0,
+      "state": "valid",
+      "block_io": {
+        "state": "valid",
+        "elapsed_ns": 4000000000,
+        "covered_ns": 1000000000,
+        "busy_covered_ns": 1000000000,
+        "gaps": 1,
+        "busy_clipped_intervals": 0,
+        "busy_average_pct": 0.0,
+        "busy_maximum_pct": 0.0,
+        "read": {
+          "session_bytes": 0,
+          "kernel_bytes": "9223372036854775821",
+          "minimum_bytes_per_s": 0.0,
+          "average_bytes_per_s": 0.0,
+          "maximum_bytes_per_s": 0.0
+        },
+        "write": {
+          "session_bytes": 42,
+          "kernel_bytes": 42,
+          "minimum_bytes_per_s": 0.0,
+          "average_bytes_per_s": 0.0,
+          "maximum_bytes_per_s": 0.0
+        }
+      },
+      "smart": {
+        "state": "valid",
+        "interface": "ATA",
+        "updated_unix_s": 1798243190,
+        "received_unix_s": 1798243199,
+        "source_age_s": 10,
+        "receipt_age_s": 1,
+        "partial": false,
+        "truncated": false,
+        "cache_empty": false,
+        "source_changed": false,
+        "cache_stale": false,
+        "powered_seconds": 0,
+        "test_result": null,
+        "test_remaining_pct": null,
+        "supported": null,
+        "enabled": null,
+        "failing": null,
+        "bad_sectors": null,
+        "attributes_failing": null,
+        "attributes_failed_in_the_past": null,
+        "attributes_available": true,
+        "attributes": [
+          {
+            "id": 1,
+            "flags": 31,
+            "value": 100,
+            "worst": null,
+            "threshold": 0
+          },
+          {
+            "id": 2,
+            "flags": 31,
+            "value": 100,
+            "worst": null,
+            "threshold": 0
+          },
+          {
+            "id": 3,
+            "flags": 31,
+            "value": 100,
+            "worst": null,
+            "threshold": 0
+          }
+        ]
+      },
+      "write_detector": {
+        "mode": "card",
+        "sensitivity": "normal",
+        "burst_min_mib_per_s": 64,
+        "burst_factor": 8,
+        "sustained_min_mib_per_s": 8,
+        "sustained_factor": 4,
+        "state": "uncertain",
+        "baseline_mib_per_s": null,
+        "learning": true,
+        "eligible_minutes": 0,
+        "burst_covered_ns": 0,
+        "covered_minutes": 0,
+        "elevated_minutes": 0,
+        "burst_mib_per_s": null,
+        "last_minute_mib_per_s": null,
+        "burst_threshold_mib_per_s": 64,
+        "sustained_threshold_mib_per_s": 8,
+        "episode": "idle",
+        "reasons": []
+      }
+    }
+  ]
+}

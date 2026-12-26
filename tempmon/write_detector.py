@@ -57,6 +57,7 @@ class Observation:
     minutes: int
     elevated: int
     recovering: bool
+    limits: Limits
 
     @property
     def uncertain(self):
@@ -95,7 +96,7 @@ class Detector:
             self.fast, self.minutes[-1][0] if self.minutes else None,
             self.thresholds, self.base, len(self.history),
             self.covered, len(self.minutes), high,
-            bool(self.low_minutes or self.low_since is not None))
+            bool(self.low_minutes or self.low_since is not None), self.limits)
 
     def add(self, end, duration, written):
         """Consume a validated interval. Caller handles generation and long gaps."""

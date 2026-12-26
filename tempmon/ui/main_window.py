@@ -21,6 +21,7 @@ from tempmon.ui.cards import (
 )
 from tempmon.smart import Request, SmartCache
 from tempmon.ui.smart import SmartDialog
+from tempmon.ui.export import populate_menu
 from tempmon.ui.settings_dialog import SettingsDialog
 from tempmon.ui.theme import PaletteTheme, build_stylesheet, resolve_theme
 from tempmon.ui.tray import format_tray_lines, gpu_label, make_tray_icon, tray_gpu
@@ -172,6 +173,9 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         menu.addSeparator()
         menu.addAction(self.act_open)
         menu.addAction(self.act_settings)
+        self.export_menu = menu.addMenu(tr("De-identified diagnostic export"))
+        populate_menu(self)
+        self.export_menu.aboutToShow.connect(lambda: populate_menu(self))
         menu.addSeparator()
         menu.addAction(self.act_quit)
 
@@ -551,6 +555,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.btn_hide.setText(tr("Minimize to tray"))
         self.btn_quit.setText(tr("Quit"))
         self.act_open.setText(tr("Show / hide window"))
+        self.export_menu.setTitle(tr("De-identified diagnostic export"))
         self.act_settings.setText(tr("Settings..."))
         self.act_quit.setText(tr("Quit"))
         self.mem_card.lbl_title.setText(tr("Memory and swap / ZRAM"))

@@ -17,6 +17,21 @@ def tr(message: str, *args: object) -> str:
 
 
 _RU = {
+    "De-identified diagnostic export": "Обезличенный диагностический экспорт",
+    "Save": "Сохранить",
+    "All drives": "Все накопители",
+    "No drives available": "Нет доступных накопителей",
+    "Drive changed. Select it again.": "Накопитель изменился. Выберите его заново.",
+    "Replace the existing file?": "Заменить существующий файл?",
+    "Diagnostic JSON saved.": "Диагностический JSON сохранён.",
+    "Could not save JSON. Check permissions, free space and symbolic links.":
+        "Не удалось сохранить JSON. Проверьте права, свободное место и символические ссылки.",
+    "JSON includes drive statistics, cached SMART and write warnings. "
+    "Model, capacity, time and usage may identify your system. "
+    "Choosing a destination can cause disk activity.":
+        "В JSON входят статистика накопителей, сохранённый в памяти SMART и предупреждения о записи. "
+        "Модель, ёмкость, время и нагрузка могут выдать вашу систему. "
+        "Выбор места сохранения может вызвать обращение к диску.",
     "{0} MiB/s": "{0} МиБ/с",
     "Insufficient data": "Недостаточно данных",
     "Sustained writes": "Длительная запись",
