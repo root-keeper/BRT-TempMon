@@ -16,6 +16,8 @@ import tarfile
 for path in Path('../../../inputs/registry').glob('*.crate'):
     with tarfile.open(path) as archive:
         for item in archive:
+            if item.name.endswith('.gpg.key') and archive.extractfile(item).read().startswith(b'-----BEGIN PGP PUBLIC KEY BLOCK-----'):
+                continue
             if item.name.endswith(('.dll', '.lib', '.exe', '.o', '.key', '.key.enc')):
                 raise SystemExit(f'Unnecessary release input {item.name}')
 PY
