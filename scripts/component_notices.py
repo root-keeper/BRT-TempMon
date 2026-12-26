@@ -17,6 +17,12 @@ EXTRA = M.parent / 'notices'
 LOCK = {(p['name'], p['version']): p for p in tomllib.loads((M / 'Cargo.lock').read_text())['package']}
 
 
+# Keep upstream archive identities in the index after Linux-only repacking.
+ORIGINAL = INPUT / 'Cargo.lock.upstream'
+ORIGINS = {(p['name'], p['version']): p for p in tomllib.loads(
+    ORIGINAL.read_text())['package']} if ORIGINAL.is_file() else LOCK
+
+
 def graph(edges):
     lines = subprocess.check_output([
         'cargo', 'tree', '--locked', '--offline', '--target', 'x86_64-unknown-linux-gnu',
@@ -56,7 +62,7 @@ def generate():
         label = f'{name}-{version}'
         scope = 'normal' if key in normal else 'build/macro'
         package = LOCK[key]
-        source = package.get('checksum', package.get('source', 'workspace'))
+        source = ORIGINS[key].get('checksum', package.get('source', 'workspace'))
         files = {}
         if 'checksum' in package:
             with tarfile.open(archive(*key)) as tar:

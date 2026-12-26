@@ -10,3 +10,12 @@ export CARGO_HOME=$(mktemp -d)
 trap 'rm -rf "$CARGO_HOME"' EXIT
 cd third_party/magpie/src
 cargo tree --frozen -p magpie -e normal,build >/dev/null
+python3 - <<'PY'
+from pathlib import Path
+import tarfile
+for path in Path('../../../inputs/registry').glob('*.crate'):
+    with tarfile.open(path) as archive:
+        for item in archive:
+            if item.name.endswith(('.dll', '.lib', '.exe', '.o', '.key', '.key.enc')):
+                raise SystemExit(f'Unnecessary release input {item.name}')
+PY

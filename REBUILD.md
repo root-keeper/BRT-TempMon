@@ -46,3 +46,14 @@ under its terms. No project restriction prevents debugging those changes.
 Maintainers stage from a clean revision after fetching the locked Linux
 graph with Cargo. Run `python3 scripts/linux_sources.py tempmon-2.1.0-source /path/to/nvtop.tar.gz`
 and archive that directory with tar cJf. Preserve all upstream notices.
+
+## Linux archive differences
+
+inputs/Cargo.lock.upstream is the original lock at SOURCE_COMMIT. The Linux
+lock and local registry substitute only archive checksums for repacked
+libloading, vcpkg, ring, nng-c-sys and ureq. Versions and dependency edges
+stay fixed. scripts/linux_sources.py verifies the original checksums, then
+omits Windows objects, test fixtures and disabled mbedTLS sources while
+retaining their license files. No compiled source file is edited. Public
+test constants in upstream code are not deployment credentials. The index
+uses upstream identities. Verify actual archive hashes with SHA256SUMS.

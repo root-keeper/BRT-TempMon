@@ -1,5 +1,6 @@
 """Stage the Linux corresponding source from a clean Git revision and pinned archives."""
 from pathlib import Path
+import gzip
 import hashlib
 import json
 import shutil
@@ -18,6 +19,23 @@ def export(repo, revision, dest, files):
         stream.seek(0)
         with tarfile.open(fileobj=stream) as tar:
             tar.extractall(dest, filter='data')
+
+
+def linux_archive(path, target):
+    """Remove unused native objects and test fixtures, preserving notice files."""
+    if path.name.rsplit('-', 1)[0] not in {'ring', 'nng-c-sys', 'ureq', 'vcpkg', 'libloading'}:
+        shutil.copy(path, target)
+        return
+    with tarfile.open(path) as src, target.open('wb') as out, gzip.GzipFile(
+            filename='', mode='wb', fileobj=out, mtime=0) as zipped, tarfile.open(
+            mode='w', fileobj=zipped) as dst:
+        for item in src:
+            name = item.name
+            if (name.endswith(('.dll', '.lib', '.exe', '.o', '.key', '.key.enc'))
+                    or '/test-data/' in name or '/transport/testdata/' in name
+                    or ('/mbedtls-' in name and not Path(name).name.startswith('LICENSE'))):
+                continue
+            dst.addfile(item, src.extractfile(item) if item.isfile() else None)
 
 
 def stage(dest, nvtop):
@@ -41,6 +59,10 @@ def stage(dest, nvtop):
         '--filter-platform', 'x86_64-unknown-linux-gnu'], cwd=M))
     required = {(p['name'], p['version']) for p in metadata['packages']}
     index = HOME / 'registry/index/index.crates.io-1949cf8c6b5b557f/.cache'
+    lock = dest / M.relative_to(ROOT) / 'Cargo.lock'
+    original = lock.read_text()
+    (inputs / 'Cargo.lock.upstream').write_text(original)
+    updated = original
     for key, package in LOCK.items():
         name, version = key
         if 'checksum' not in package:
@@ -54,12 +76,17 @@ def stage(dest, nvtop):
         entry = json.loads(line)
         if (entry['name'], entry['vers'], entry['cksum']) != (*key, package['checksum']):
             raise ValueError(f'Bad registry entry for {key}')
+        if key in required:
+            src = archive(*key)
+            linux_archive(src, registry / src.name)
+            digest = hashlib.sha256((registry / src.name).read_bytes()).hexdigest()
+            updated = updated.replace(package['checksum'], digest)
+            line = line.replace(package['checksum'].encode(), digest.encode())
         target = registry / 'index' / path
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open('ab') as out:
             out.write(line + b'\n')
-        if key in required:
-            shutil.copy(archive(*key), registry)
+    lock.write_text(updated)
     url, revision = LOCK['upower_dbus', '0.3.2']['source'][4:].split('?rev=')
     revision = revision.split('#')[0]
     checkout = next((HOME / 'git/checkouts').glob('*/' + revision[:7]))
