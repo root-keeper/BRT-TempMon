@@ -137,13 +137,29 @@ appears when Magpie reports a SMART interface. The available data depends on
 UDisks2, device support, permissions and any USB bridge. TempMon uses the
 bundled Magpie backend and does not require smartmontools.
 
-- **NVMe** can report percentage used, available spare, host reads and writes,
-  power cycles, unsafe shutdowns and media errors. Percentage used is a vendor
-  estimate of endurance consumed. It can exceed 100% and does not predict failure.
-- **ATA** shows normalized attributes and interpreted values with units where
-  available. An unknown unit gives an unavailable reading.
-- The self-test result describes the last test. It does not establish overall
-  drive health. TempMon never starts a self-test.
+The first click reads the UDisks2 cache. Reopening the dialog shows the last
+reading in RAM. **Read again** requests another snapshot. TempMon never
+schedules a SMART update or starts a self-test. A drive can still be managed
+independently by UDisks2. The source update time and local receipt time can
+differ. A reading is marked stale after one hour, on lost telemetry, a failed
+reread or a source change during collection. Unknown source age is shown
+explicitly. A detected device replacement clears its snapshot.
+
+- **NVMe** shows the UDisks2 Critical Warning list, available spare and its
+  threshold, and the manufacturer's estimate of endurance consumed. This
+  estimate can exceed 100% and does not predict failure. Only the composite
+  temperature is compared to the warning and critical thresholds. Additional
+  sensors keep their slot numbers when supported by Magpie.
+- **SMART Host Reads/Writes** are estimated lifetime controller bytes and may
+  span namespaces. Keep these separate from kernel counters, TempMon session
+  totals and physical NAND writes. Controller busy time, power cycles, unsafe
+  shutdowns, media errors and error log entries are independent counters.
+- **ATA** separates SmartFailing from the last self-test result. The scrollable
+  table shows normalized, worst and threshold values, hexadecimal flags and
+  interpreted values where units are known. Vendor-specific meanings vary.
+- Missing fields show N/A. A partial response can still contain useful values.
+  Older Magpie binaries lack the extended fields and cannot confirm sensor
+  positions or check a device generation during a request.
 
 ### Known limitations and testing
 

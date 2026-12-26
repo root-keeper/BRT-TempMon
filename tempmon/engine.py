@@ -219,7 +219,8 @@ class TelemetryWorker(QtCore.QObject):
             self.smart_ready.emit(request, None, "unavailable")
             return
         try:
-            raw = self._client.get_disk_smart(request.disk_id)
+            expected = request.generation[0] if request.generation else None
+            raw = self._client.get_disk_smart(request.disk_id, expected)
             snap = decode(request.disk_id, raw) if raw is not None else None
         except Exception:
             self.smart_ready.emit(request, None, "read_error")

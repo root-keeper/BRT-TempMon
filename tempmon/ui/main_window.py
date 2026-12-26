@@ -114,6 +114,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
         self.disks_card = DisksCard(
             on_smart_request=self._on_smart_clicked,
+            smart=self.smart,
             expanded=self.settings.expanded_sections.get("disks", False),
         )
         self.disks_card.toggled.connect(self._on_section_toggled)
@@ -234,6 +235,12 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     @Slot(str)
     def _on_smart_clicked(self, disk_id: str) -> None:
+        if disk_id in self.smart.last:
+            self._show_smart(disk_id)
+        else:
+            self._request_smart(disk_id)
+
+    def _request_smart(self, disk_id):
         request = self.smart.begin(disk_id)
         if request:
             self._req_smart.emit(request)
@@ -253,9 +260,14 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             }.get(error_msg, tr("SMART data unavailable"))
             QtWidgets.QMessageBox.information(self, f"SMART · {disk_id}", message)
             return
+        self._show_smart(disk_id)
+
+    def _show_smart(self, disk_id):
         if self._smart_dialog:
             self._smart_dialog.close()
         dialog = SmartDialog(self, self.smart.last[disk_id], disk_id in self.smart.failed)
+        dialog.read.setEnabled(disk_id not in self.smart.uncertain)
+        dialog.reread.connect(self._request_smart)
         self._smart_dialog = dialog
         dialog.finished.connect(self._smart_closed)
         dialog.open()
@@ -335,6 +347,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             if self.smart.last.get(data.disk_id) is not data:
                 self._smart_dialog.close()
             else:
+                self._smart_dialog.read.setEnabled(data.disk_id not in self.smart.uncertain)
                 self._smart_dialog.refresh(data, data.disk_id in self.smart.failed)
         self._last_snap = snap
         self._update_status(snap)
@@ -470,6 +483,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     def _retranslate(self) -> None:
         set_language(self.settings.language, QtCore.QLocale.system().name())
+        if self._smart_dialog:
+            self._show_smart(self._smart_dialog.data.disk_id)
         self.btn_settings.setText(tr("Settings"))
         self.btn_hide.setText(tr("Minimize to tray"))
         self.btn_quit.setText(tr("Quit"))

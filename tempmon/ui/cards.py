@@ -20,6 +20,8 @@ from tempmon.models import (
     fmt_watts,
 )
 from tempmon.qt_compat import QtCore, QtWidgets, Signal
+from tempmon.smart import SmartCache
+from tempmon.ui.smart import summary
 from tempmon.ui.disk_statistics import StatisticsPanel
 from tempmon.ui.sparkline import SparklineWidget
 from tempmon.ui.theme import PaletteTheme
@@ -498,6 +500,7 @@ class DisksCard(CollapsibleCard):
     def __init__(
         self,
         on_smart_request: Callable[[str], None],
+        smart: SmartCache,
         expanded: bool = False,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -505,6 +508,7 @@ class DisksCard(CollapsibleCard):
         self._expanded_keys = set()
         self._barriers = {}
         self.offline = False
+        self.smart = smart
         self._on_smart_request = on_smart_request
         self._rows: dict[str, dict[str, object]] = {}
 
@@ -647,7 +651,11 @@ class DisksCard(CollapsibleCard):
             cap = fmt_bytes(disk.capacity_bytes, 0) if disk.capacity_bytes else tr("N/A")
             model = tr("Unknown Disk") if disk.model == "Unknown Disk" else disk.model
             lbl_name.setText(f"{model} ({disk.disk_id} · {telemetry_label(disk.kind)} · {cap}{sys_tag})")  # type: ignore[attr-defined]
-            btn_smart.setVisible(show_details and disk.smart_interface is not None)  # type: ignore[attr-defined]
+            cached = self.smart.last.get(disk.disk_id)
+            btn_smart.setEnabled(disk.disk_id not in self.smart.pending
+                                 and self.smart.current.get(disk.disk_id) is not None
+                                 and (cached is not None or disk.disk_id not in self.smart.uncertain))
+            btn_smart.setVisible(show_details and (cached is not None or disk.smart_interface is not None))  # type: ignore[attr-defined]
 
             busy = disk.busy_pct
             _set_percent(bar, busy)  # type: ignore[attr-defined]
@@ -681,4 +689,6 @@ class DisksCard(CollapsibleCard):
                     parts.append(f"{disk.rotation_rate} RPM")
                 if disk.is_rotational:
                     parts.append(tr("HDD (no forced wake-up)"))
+                if cached:
+                    parts.append(summary(cached, disk.disk_id in self.smart.failed))
                 lbl_extra.setText(" · ".join(parts) if parts else f"SMART: {disk.smart_interface or tr('N/A')}")  # type: ignore[attr-defined]

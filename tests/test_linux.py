@@ -148,9 +148,6 @@ class LinuxTests(unittest.TestCase):
 
     def test_smart(self):
         worker = self.worker()
-        def format_smart_dialog_text(s):
-            return str(list(details(s))) + str(list(map(ata_row, s.ata_attributes)))
-
         results = []
         worker.smart_ready.connect(lambda *args: results.append(args))
         data = disks_pb2.SmartData(powered_on_seconds=7200, last_update_time=10, test_result=1)
@@ -162,22 +159,22 @@ class LinuxTests(unittest.TestCase):
         smart = results[-1][1]
         self.assertIsNone(smart.avail_spare)
         self.assertEqual(smart.media_errors, 0)
-        self.assertIn("101%", format_smart_dialog_text(smart))
+        self.assertIn("101%", dict(details(smart)).values())
         i18n.set_language("ru", "C")
-        self.assertIn("Прерван", format_smart_dialog_text(smart))
+        self.assertTrue(any("Прерван" in label for label, _ in details(smart)))
         data.ata.attributes.add(id=197, name="Pending", flags=0, value=99, worst=98,
                                 threshold=1, pretty=3, pretty_unit=3)
         worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
         worker.fetch_disk_smart(Request("sda", (), 1))
-        text = format_smart_dialog_text(results[-1][1])
+        text = " ".join(ata_row(results[-1][1].ata_attributes[0]))
         self.assertIn("Pending", text)
         self.assertIn("Секторов: 3", text)
-        self.assertIn("самотест", text)
+        self.assertTrue(any("самотест" in label for label, _ in details(results[-1][1])))
         data.ata.attributes[0].pretty_unit = 0
         data.ata.attributes[0].pretty = 1234567
         worker._client.get_disk_smart.return_value = data
         worker.fetch_disk_smart(Request("sda", (), 1))
-        text = format_smart_dialog_text(results[-1][1])
+        text = " ".join(ata_row(results[-1][1].ata_attributes[0]))
         self.assertNotIn("1234567", text)
         self.assertIn("н/д", text)
 
@@ -815,3 +812,83 @@ class LinuxTests(unittest.TestCase):
         self.assertEqual(p.cells[1][1].text(), "1 MiB")
         self.assertEqual(client.get_disks.call_count, 6)
         client.get_disk_smart.assert_not_called()
+
+    def test_smart_manual_gui(self):
+        from test_disk_stats import batch
+        from tempmon.magpie_client import DiskBatch
+
+        win = self.window_with_mock_worker()
+        w, client, frames = self.polling_worker(win._worker)
+        client.get_gpus.return_value = {}
+        w._disk_extra.collect = lambda name: disk_extra.DiskExtraData()
+        w.snapshot_ready.connect(win._on_snapshot)
+        win._req_smart.connect(w.fetch_disk_smart)
+        w.smart_ready.connect(win._on_smart_ready)
+        win.resize(400, 620)
+        win.show()
+        n = 0
+
+        def poll(gen=1):
+            nonlocal n
+            n += 1
+            listing = batch(n, ("a", gen, n, n, n), ("b", 2, n, n, n))
+            listing.disks[0].smart_interface = 1
+            listing.disks[1].smart_interface = 0
+            client.get_disks.return_value = DiskBatch(listing)
+            w._poll_once()
+            self.app.processEvents()
+
+        for _ in range(10):
+            poll()
+        client.get_disk_smart.assert_not_called()
+        nv = disks_pb2.SmartData(powered_on_seconds=0, last_update_time=1, partial=True)
+        nv.nvme.percent_used = 125
+        nv.nvme.critical_warning.codes.extend(["readonly", "<i>new</i>"])
+        ata = disks_pb2.SmartData(powered_on_seconds=5000, last_update_time=1, test_result=0)
+        ata.ata.failing = True
+        for i in range(42):
+            ata.ata.attributes.add(id=i, value=0, worst=0, threshold=-1, flags=0,
+                                   pretty_unit=i % 5, pretty=300000, name="vendor")
+        client.get_disk_smart.side_effect = [nv, ata, None]
+        win.disks_card.set_expanded(True)
+        rows = win.disks_card._rows
+        for lang in ("ru", "en"):
+            for theme in ("light", "dark", "auto"):
+                self.switch(win, lang, theme)
+                for key in ("a", "b"):
+                    rows[key]["btn_smart"].click()
+                    poll()
+                    dialog = win._smart_dialog
+                    self.assertTrue(dialog.isVisible())
+                    self.assertLessEqual(dialog.width(), 400)
+                    self.assertIn("Stale" if lang == "en" else "Устарело", dialog.age.text())
+                    labels = [x.text() for x in dialog.findChildren(QtWidgets.QLabel)]
+                    self.assertIn("Состояние" if lang == "ru" else "Status", labels)
+                    if key == "b":
+                        self.assertEqual(dialog.table.rowCount(), 42)
+                        item = dialog.table.item(41, 1)
+                        poll()
+                        self.assertIs(dialog.table.item(41, 1), item)
+                    else:
+                        self.assertIn("125%", rows[key]["lbl_extra"].text())
+                    dialog.close()
+        self.assertEqual(client.get_disk_smart.call_count, 2)
+        self.assertEqual(client.get_disk_smart.call_args.args, ("b", 2))
+        rows["a"]["btn_smart"].click()
+        win._smart_dialog.read.click()
+        self.assertIn("Previous reading", win._smart_dialog.age.text())
+        poll(3)
+        self.assertIsNone(win._smart_dialog)
+        self.assertNotIn("a", win.smart.last)
+        late = win.smart.begin("a")
+        poll(4)
+        win._on_smart_ready(late, win.smart.last["b"], "")
+        self.assertIsNone(win._smart_dialog)
+        req = win.smart.begin("b")
+        win.hide()
+        win._on_smart_ready(req, win.smart.last["b"], "")
+        for _ in range(10):
+            poll(4)
+        self.assertIsNone(win._smart_dialog)
+        self.assertEqual(client.get_disk_smart.call_count, 3)
+        self.assertEqual(client.get_disks.call_count, n)

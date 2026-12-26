@@ -62,7 +62,7 @@ while `/sys/block/zram*/mm_stat` is already in bytes).
 | Disk list, model, type, capacity, system disk | Magpie (`Disk`) | — | Discovery via `/sys/block`, optional UDisks2 metadata, system marker from mountinfo and sysfs |
 | R/W throughput, busy %, response time | Magpie (`rx_speed_bytes_ps`, `tx_speed_bytes_ps`, `busy_percent`, `response_time_ms`) | MiB/s, %, ms | Kernel block counters from `/sys/block/*/stat` |
 | Temperature | Magpie (`temperature_milli_k / 1000 - 273.15`) | °C | Cached UDisks2 ATA or NVMe SmartTemperature. Missing values show N/A. No direct disk hwmon fallback in the TempMon build |
-| SMART attributes and last self-test | Magpie (`DisksRequest.smart`) | — | **Strictly on user click** of the `SMART` button, never polled in the background |
+| SMART attributes and last self-test | Magpie (`DisksRequest.smart`) | — | First SMART click or explicit Read again. Other opens use the RAM snapshot |
 
 ATA values are interpreted using the units reported by UDisks. An unknown
 unit yields N/A. A self-test result describes the last test and does not

@@ -134,6 +134,16 @@ def build_stylesheet(t: PaletteTheme) -> str:
             font-size: 12px;
             font-weight: 600;
         }}
+        QLabel#smartAlert {{
+            color: {t.warn_fg if t.is_dark else "#884600"};
+            font-weight: 700;
+        }}
+        QTableWidget, QHeaderView::section {{
+            background-color: {t.card_bg};
+            color: {t.text};
+            gridline-color: {t.card_border};
+            padding: 2px;
+        }}
         QLabel#dim {{
             color: {t.subtext};
             font-size: 11px;

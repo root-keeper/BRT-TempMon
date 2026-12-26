@@ -100,6 +100,11 @@ read **only** fields that are absent from Magpie:
    device from mountinfo and sysfs. Partition usage is omitted. Manual SMART
    requests no longer schedule another disk refresh. A previously built
    Magpie executable retains its original polling behavior.
+4. The GUI owns `SmartCache` independently of session statistics. A request
+   carries a local sequence and device generation through the worker queue.
+   Magpie checks the requested diskseq before lookup and after reading UDisks2.
+   Optional proto2 fields distinguish partial results and absent properties.
+   No table enters the recurring SystemSnapshot or settings file.
 
 ## 5. Relocatability
 

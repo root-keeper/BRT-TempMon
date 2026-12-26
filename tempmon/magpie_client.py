@@ -326,9 +326,11 @@ class MagpieClient:
             raise MagpieError(f"Disks error response: {which}")
         return DiskBatch(resp.disks.disks)
 
-    def get_disk_smart(self, disk_id: str) -> disks_pb2.SmartData | None:
+    def get_disk_smart(self, disk_id: str, diskseq: int | None = None) -> disks_pb2.SmartData | None:
         req = ipc_pb2.Request()
         req.get_disks.smart.id = disk_id
+        if diskseq is not None:
+            req.get_disks.smart.diskseq = diskseq
         resp = self._send_request(req)
         if resp.WhichOneof("body") != "disks":
             raise MagpieError(f"Unexpected response body: {resp.WhichOneof('body')}")
@@ -336,7 +338,10 @@ class MagpieClient:
         if which != "smart":
             return None
         if resp.disks.smart.HasField("smart"):
-            return resp.disks.smart.smart
+            data = resp.disks.smart.smart
+            if diskseq is not None and data.HasField("diskseq") and data.diskseq != diskseq:
+                return None
+            return data
         return None
 
     def get_fans(self) -> list[fan_pb2.Fan]:
