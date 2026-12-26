@@ -7,6 +7,15 @@ import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from tempmon.write_detector import Limits, PROFILES
+
+
+def resolve_limits(parent: Limits, overrides: dict) -> Limits:
+    values = asdict(parent)
+    if overrides.keys() - values.keys():
+        raise ValueError("Unknown write setting")
+    return Limits(**(values | overrides))
+
 
 def config_file_path() -> Path:
     cfg_home = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
@@ -41,6 +50,12 @@ class TempMonSettings:
     )
 
     language: str = "system"
+    write_mode: str = "off"
+    write_profile: str = "normal"
+    write_limits: dict[str, float] = field(default_factory=dict)
+
+    def effective_limits(self):
+        return resolve_limits(PROFILES[self.write_profile], self.write_limits)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "TempMonSettings":
@@ -52,6 +67,8 @@ class TempMonSettings:
         except Exception:
             return cls()
 
+        if not isinstance(raw, dict):
+            return cls()
         defaults = cls()
         data = asdict(defaults)
         for key, val in raw.items():
@@ -76,11 +93,24 @@ class TempMonSettings:
             data["theme_mode"] = "auto"
         if data["language"] not in ("system", "en", "ru"):
             data["language"] = "system"
+        if data["write_mode"] not in ("off", "card", "alerts"):
+            data["write_mode"] = "off"
+        if data["write_profile"] not in PROFILES:
+            data["write_profile"] = "normal"
+        try:
+            resolve_limits(PROFILES[data["write_profile"]], data["write_limits"])
+        except ValueError:
+            data["write_limits"] = {}
         return cls(**data)
 
     def save(self, path: Path | None = None) -> None:
         target = path or config_file_path()
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
+        data = asdict(self)
+        # Ordinary section toggles should not add detector defaults to older files.
+        if self.write_mode == "off" and self.write_profile == "normal" and not self.write_limits:
+            for field_name in ("write_mode", "write_profile", "write_limits"):
+                del data[field_name]
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(target)

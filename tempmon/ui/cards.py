@@ -22,6 +22,7 @@ from tempmon.models import (
 from tempmon.qt_compat import QtCore, QtWidgets, Signal
 from tempmon.smart import SmartCache
 from tempmon.ui.smart import summary
+from tempmon.ui.write_warnings import badge, details as write_details
 from tempmon.ui.disk_statistics import StatisticsPanel
 from tempmon.ui.sparkline import SparklineWidget
 from tempmon.ui.theme import PaletteTheme
@@ -495,6 +496,7 @@ class MemoryCard(CollapsibleCard):
 
 
 class DisksCard(CollapsibleCard):
+    limits_requested = Signal(object)
     reset_requested = Signal(object, object)
 
     def __init__(
@@ -507,6 +509,7 @@ class DisksCard(CollapsibleCard):
         super().__init__("disks", tr("Drives"), expanded=expanded, parent=parent)
         self._expanded_keys = set()
         self._barriers = {}
+        self.writes_enabled = False
         self.offline = False
         self.smart = smart
         self._on_smart_request = on_smart_request
@@ -553,6 +556,9 @@ class DisksCard(CollapsibleCard):
         line.addWidget(lbl_stats, 1)
         line.addWidget(toggle)
         lay.addLayout(line)
+        warning = QtWidgets.QLabel()
+        warning.setWordWrap(True)
+        lay.addWidget(warning)
         lay.addWidget(lbl_extra)
 
         self.body_layout.addWidget(box)
@@ -563,6 +569,7 @@ class DisksCard(CollapsibleCard):
             "toggle": toggle,
             "bar": bar,
             "lbl_stats": lbl_stats,
+            "warning": warning,
             "lbl_extra": lbl_extra,
         }
 
@@ -589,10 +596,17 @@ class DisksCard(CollapsibleCard):
         if not panel:
             panel = row["panel"] = StatisticsPanel()
             row["box"].layout().addWidget(panel)
+            panel.configure.clicked.connect(lambda: self.limits_requested.emit(row["key"]))
             panel.reset.clicked.connect(lambda: self._confirm_reset(name))
         stats = row["disk"].statistics
         pending = bool(stats and stats.epoch < self._barriers.get(key, 0))
         panel.render(stats, pending, self.offline or row["disk"].io_stale)
+        v = row["disk"].writes if self.writes_enabled else None
+        panel.configure.setText(tr("Drive thresholds"))
+        panel.configure.setVisible(bool(v and not pending))
+        panel.writes.setVisible(bool(v and not pending))
+        if v and not pending:
+            panel.writes.setText(write_details(v, self.offline or row["disk"].io_stale))
         panel.show()
 
     def _confirm_reset(self, name):
@@ -600,7 +614,7 @@ class DisksCard(CollapsibleCard):
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(tr("Statistics"))
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        box.setText(tr("Reset session statistics for {0}? Kernel counters will be kept.", name))
+        box.setText(tr("Reset session statistics and write learning for {0}? Kernel counters will be kept.", name))
         ok = box.addButton(tr("Reset"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         cancel = box.addButton(tr("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)
@@ -610,6 +624,7 @@ class DisksCard(CollapsibleCard):
         if confirmed and self._rows.get(name, {}).get("key") == key:
             barrier = time.monotonic_ns()
             self._barriers[key] = barrier
+            self._rows[name]["warning"].hide()
             self.reset_requested.emit(key, barrier)
             self._render_stats(name)
 
@@ -641,6 +656,22 @@ class DisksCard(CollapsibleCard):
             row["disk"] = disk
             row["key"] = disk.statistics.key if disk.statistics else disk.disk_id
             self._render_stats(disk.disk_id)
+            warning = row["warning"]
+            v = disk.writes if self.writes_enabled else None
+            stale = self.offline or disk.io_stale
+            pending = disk.statistics and disk.statistics.epoch < self._barriers.get(row["key"], 0)
+            label = badge(v, stale) if v and not pending else ""
+            if self.writes_enabled and disk.statistics and not v:
+                label = tr("Insufficient data")
+            warning.setVisible(bool(label))
+            if label:
+                warning.setText(label)
+                color = theme.subtext
+                if v and v.episode and not stale and not v.uncertain:
+                    color = theme.warn_fg if theme.is_dark else "#8d5000"
+                style = f"color: {color};"
+                if warning.styleSheet() != style:
+                    warning.setStyleSheet(style)
             lbl_name = row["lbl_name"]
             btn_smart = row["btn_smart"]
             bar = row["bar"]

@@ -56,9 +56,16 @@ class StatisticsPanel(QtWidgets.QWidget):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("dim")
         grid.addWidget(self.summary, 6, 0, 1, 3)
+        self.writes = QtWidgets.QLabel()
+        self.writes.setWordWrap(True)
+        self.writes.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        grid.addWidget(self.writes, 7, 0, 1, 3)
+        self.configure = QtWidgets.QPushButton()
+        self.configure.setObjectName("linkbtn")
+        grid.addWidget(self.configure, 8, 0, 1, 2, QtCore.Qt.AlignmentFlag.AlignLeft)
         self.reset = QtWidgets.QPushButton()
         self.reset.setObjectName("linkbtn")
-        grid.addWidget(self.reset, 7, 0, 1, 3, QtCore.Qt.AlignmentFlag.AlignRight)
+        grid.addWidget(self.reset, 8, 2, 1, 1, QtCore.Qt.AlignmentFlag.AlignRight)
 
     def render(self, stats: Statistics | None, pending: bool, stale: bool):
         self.reset.setText(tr("Reset"))

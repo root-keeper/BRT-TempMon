@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from tempmon.ui.write_warnings import WriteDialog
 from tempmon.i18n import tr
 from tempmon.qt_compat import QtWidgets
 from tempmon.settings import TempMonSettings
@@ -81,7 +84,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_spark.setChecked(settings.show_sparklines)
         self.chk_gpu_procs = QtWidgets.QCheckBox(tr("Show GPU processes in details"))
         self.chk_gpu_procs.setChecked(settings.show_gpu_processes)
-        self.chk_alerts = QtWidgets.QCheckBox(tr("Temperature and memory alerts"))
+        self.chk_alerts = QtWidgets.QCheckBox(tr("Enable system alerts"))
         self.chk_alerts.setChecked(settings.alerts_enabled)
         self.chk_close_tray = QtWidgets.QCheckBox(tr("Minimize to tray on close"))
         self.chk_close_tray.setChecked(settings.close_to_tray)
@@ -101,6 +104,11 @@ class SettingsDialog(QtWidgets.QDialog):
         ):
             lay.addWidget(w)
 
+        self.writes = replace(settings)
+        button = QtWidgets.QPushButton(tr("Drive write warnings"))
+        button.clicked.connect(self.edit_writes)
+        lay.addWidget(button)
+
         btns = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
@@ -110,7 +118,18 @@ class SettingsDialog(QtWidgets.QDialog):
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
 
+    def edit_writes(self):
+        dialog = WriteDialog(self, self.writes)
+        if dialog.exec():
+            self.writes.write_limits = dialog.values
+            self.writes.write_profile = dialog.profile.currentData()
+            self.writes.write_mode = dialog.mode.currentData()
+        dialog.deleteLater()
+
     def apply_to(self, settings: TempMonSettings) -> bool:
+        settings.write_limits = self.writes.write_limits
+        settings.write_profile = self.writes.write_profile
+        settings.write_mode = self.writes.write_mode
         settings.language = self.cmb_language.currentData()
         settings.update_interval_ms = self.spin_interval.value()
         settings.theme_mode = str(self.cmb_theme.currentData())

@@ -52,15 +52,14 @@ class WriteMonitor:
         elif fresh and sample and not acc.interrupted and key in self.need_reference:
             self.need_reference.discard(key)
             delta = None
-        if sample and sample.boot - self.last_valid.get(key, sample.boot) >= 600 * NS:
-            detector = self.devices[key] = Detector(key, detector.limits)
-            self.last_valid.pop(key, None)
-            delta = None
-        if sample and not acc.interrupted:
-            self.last_valid.setdefault(key, sample.boot)
         if delta and delta.duration_ns <= period_ms * 1_500_000:
             self.last_valid[key] = sample.boot
             return detector.add(delta.end_ns, delta.duration_ns, delta.written)
+        if sample and sample.boot - self.last_valid.get(key, sample.boot) >= 600 * NS:
+            detector = self.devices[key] = Detector(key, detector.limits)
+            self.last_valid.pop(key, None)
+        if sample and not acc.interrupted:
+            self.last_valid.setdefault(key, sample.boot)
         if fresh or acc.interrupted or period_ms != sessions.period:
             detector.gap()
         return detector.view()

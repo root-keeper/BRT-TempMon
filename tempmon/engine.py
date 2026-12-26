@@ -154,6 +154,8 @@ class TelemetryWorker(QtCore.QObject):
         self._gpu_extra = GpuExtraCollector()
         self.sessions = Sessions()
         self.write_monitor = WriteMonitor()
+        # Replace as a whole. GUI checks queued entries against immutable observations.
+        self.latest_writes = None
         self._disk_rows: list[DiskSnapshot] = []
         self._disk_extra = DiskExtraCollector()
         self._gpu_hwmon_cache: dict[str, int | None] = {}
@@ -248,10 +250,15 @@ class TelemetryWorker(QtCore.QObject):
         self.sessions.reset(key, barrier)
         if previous is not self.sessions.active.get(key):
             self.write_monitor.reset(key)
+            if self.latest_writes:
+                self.latest_writes = {name: v for name, v in self.latest_writes.items() if v.key != key}
 
     @Slot(object, object)
     def configure_writes(self, default, overrides):
         self.write_monitor.configure(default, overrides)
+        if self.latest_writes:
+            self.latest_writes = {name: v for name, v in self.latest_writes.items()
+                                  if v.key in self.write_monitor.devices}
 
     @Slot()
     def _poll_once(self) -> None:
@@ -284,6 +291,7 @@ class TelemetryWorker(QtCore.QObject):
             m_mem = self._client.get_memory()
             m_disks = self._client.get_disks()
         except MagpieError as exc:
+            self.latest_writes = {}
             self.sessions.interrupt()
             self._gpu_extra.reset_missing_baselines(())
             log.debug("Magpie telemetry failed: %s", exc)
@@ -609,6 +617,7 @@ class TelemetryWorker(QtCore.QObject):
             magpie_restarts=self._client.restart_count,
             magpie_error=magpie_error,
         )
+        self.latest_writes = writes
         self._disk_rows = disks
         self.history.push(snap)
         self.snapshot_ready.emit(snap)

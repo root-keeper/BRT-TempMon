@@ -11,7 +11,8 @@ from tempmon import __app_name__, __version__
 from tempmon.engine import TelemetryWorker
 from tempmon.models import DiskSmartSnapshot, SystemSnapshot
 from tempmon.qt_compat import QtCore, QtGui, QtWidgets, Signal, Slot
-from tempmon.settings import TempMonSettings
+from tempmon.settings import TempMonSettings, resolve_limits
+from tempmon.ui.write_warnings import WriteDialog, message as write_message
 from tempmon.ui.cards import (
     CpuCard,
     DisksCard,
@@ -40,6 +41,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     _req_stop = Signal()
     _req_interval = Signal(int)
     _req_view_flags = Signal(bool, object, bool, bool)
+    _req_writes = Signal(object, object)
     _req_smart = Signal(object)
 
     def __init__(self, start_minimized: bool = False) -> None:
@@ -47,6 +49,10 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.settings = TempMonSettings.load()
         set_language(self.settings.language, QtCore.QLocale.system().name())
         self._theme: PaletteTheme = resolve_theme(self.settings.theme_mode)
+        self._write_overrides = {}
+        self._write_sent = {}
+        self._write_seen = {}
+        self._write_after = float("-inf")
         self._last_alert: dict[str, float] = {}
         self._last_snap: SystemSnapshot | None = None
         self._last_good: SystemSnapshot | None = None
@@ -117,6 +123,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             smart=self.smart,
             expanded=self.settings.expanded_sections.get("disks", False),
         )
+        self.disks_card.writes_enabled = self.settings.write_mode != "off"
+        self.disks_card.limits_requested.connect(self._drive_limits)
         self.disks_card.toggled.connect(self._on_section_toggled)
         self.cards_layout.addWidget(self.disks_card)
         self.cards_layout.addStretch(1)
@@ -181,6 +189,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         )
         # start_worker polls immediately, before queued view updates can run.
         self._worker.set_view_flags(not start_minimized, *self._gpu_view_flags())
+        self._worker.configure_writes(*self._write_config())
         self._worker.moveToThread(self._thread)
 
         self._thread.started.connect(self._worker.start_worker)
@@ -193,6 +202,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._worker.snapshot_ready.connect(self._on_snapshot)
         self._worker.smart_ready.connect(self._on_smart_ready)
 
+        self._req_writes.connect(self._worker.configure_writes)
         self._req_stop.connect(self._worker.stop_worker)
         self._req_interval.connect(self._worker.set_interval_ms)
         self._req_view_flags.connect(self._worker.set_view_flags)
@@ -327,6 +337,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             )
 
         if self.settings.show_disks:
+            self.disks_card.writes_enabled = self.settings.write_mode != "off"
             self.disks_card.update_data(snap.disks, self._theme)
 
     def _can_alert(self, key: str, now: float) -> bool:
@@ -416,7 +427,58 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self.act_ram.setText(f"RAM: {ram_line}")
         self.act_disk.setText(tr("Drive: {0}", disk_line))
 
+    def _write_config(self):
+        if self.settings.write_mode == "off":
+            return None, {}
+        default = self.settings.effective_limits()
+        return default, {key: resolve_limits(default, values)
+                         for key, values in self._write_overrides.items()}
+
+    def _drive_limits(self, key):
+        dialog = WriteDialog(self, self.settings, self._write_overrides.get(key, {}))
+        if dialog.exec() and self._last_good and any(
+                d.statistics and d.statistics.key == key for d in self._last_good.disks):
+            if dialog.values:
+                self._write_overrides[key] = dialog.values
+            else:
+                self._write_overrides.pop(key, None)
+            self._req_writes.emit(*self._write_config())
+        dialog.deleteLater()
+
+    def _check_writes(self, snap):
+        if snap.timestamp <= self._write_after:
+            return
+        self._write_after = snap.timestamp
+        active = {d.statistics.key for d in snap.disks if d.statistics}
+        for cache in (self._write_sent, self._write_seen, self._write_overrides):
+            for key in cache.keys() - active:
+                del cache[key]
+        for disk in snap.disks:
+            v = disk.writes
+            if not v or not v.episode or v.episode <= self._write_seen.get(v.key, 0):
+                continue
+            self._write_seen[v.key] = v.episode
+            if (not v.entered or disk.io_stale or v.uncertain or not self.settings.alerts_enabled
+                    or self.settings.write_mode != "alerts"):
+                continue
+            latest = self._worker.latest_writes
+            if latest is not None:
+                current = latest.get(disk.disk_id)
+                if (not current or current.key != v.key or current.episode != v.episode
+                        or current.uncertain):
+                    continue
+            now = time.monotonic()
+            cooldown = max(600, self.settings.alert_cooldown_s)
+            if now - self._write_sent.get(v.key, float("-inf")) < cooldown:
+                continue
+            self._write_sent[v.key] = now
+            self.tray.showMessage(
+                tr("{0} — Elevated writes", __app_name__), write_message(disk),
+                QtWidgets.QSystemTrayIcon.MessageIcon.Warning, 5000)
+
     def _check_alerts(self, snap: SystemSnapshot) -> None:
+        if self.settings.write_mode != "off" or self._write_sent or self._write_seen:
+            self._check_writes(snap)
         if self.settings.alerts_enabled:
             now = time.monotonic()
             # Keep cooldowns through brief disconnects, then forget expired IDs.
@@ -515,7 +577,18 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         dlg.deleteLater()
         if result == QtWidgets.QDialog.DialogCode.Accepted:
             previous = self.settings.language
+            previous_config = self._write_config()
+            previous_alerts = self.settings.write_mode, self.settings.alerts_enabled
             want_autostart = dlg.apply_to(self.settings)
+            self.disks_card.writes_enabled = self.settings.write_mode != "off"
+            if self.settings.write_mode == "off":
+                self._write_overrides.clear()
+            config = self._write_config()
+            if config != previous_config:
+                self._req_writes.emit(*config)
+            if config != previous_config or previous_alerts != (
+                    self.settings.write_mode, self.settings.alerts_enabled):
+                self._write_after = time.monotonic()
             self.settings.save()
             if previous != self.settings.language:
                 self._retranslate()

@@ -34,6 +34,39 @@ Use the bundled Magpie sources with the default `tempmon-storage` feature.
 The optional proto2 extension requires a matching backend and Linux
 `diskseq` for session statistics. Older backends retain basic telemetry.
 
+### Passive write warnings (development branch)
+
+Open **Settings → Drive write warnings**. The default is **Off**. **Card only**
+keeps indications inside TempMon. **Card and system alerts** also requires
+**Enable system alerts**. Your desktop may retain notifications in its history.
+Each eligible drive can notify once per episode, at least ten minutes apart
+or longer if the configured alert cooldown is longer.
+
+| Sensitivity | 30 s minimum (MiB/s) | Factor | Minute minimum (MiB/s) | Factor |
+| --- | ---: | ---: | ---: | ---: |
+| Low | 128 | 12 | 16 | 6 |
+| Normal | 64 | 8 | 8 | 4 |
+| High | 16 | 4 | 2 | 2 |
+
+These experimental values control notifications and have no safety significance.
+A burst requires two successive samples whose 30-second averages reach the
+threshold. Sustained writes require 8 of 10 complete minutes at or above the
+minute threshold. Each threshold uses the higher of its minimum and its factor
+times the median of up to 60 eligible earlier minutes. Until 15 eligible minutes
+are available outside the ten-minute window, only the minimum applies.
+
+Edit individual fields or restore the profile. Empty fields inherit defaults.
+**Drives → Statistics → Drive thresholds** overrides individual fields for
+one generation in memory until removal, disabling detection or exit. Changes
+to effective thresholds clear that drive’s windows and learning. Statistics
+reset also clears learning. Neither action cancels a notification cooldown.
+
+Gaps and intervals longer than 1.5 polling periods break coverage. Repeated
+gaps can prevent detection. Backups, builds and buffered writes can trigger
+warnings. Slow writes and short spikes can go undetected. The observations
+cannot establish cause, usefulness, process identity or SSD wear. TempMon
+never limits writes or controls processes and makes no extra SMART requests.
+
 ## What's new in Linux 2.0.1
 
 Switch languages without restarting TempMon. This update also fixes disk detail

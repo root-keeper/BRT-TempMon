@@ -101,3 +101,30 @@ class DetectorTests(unittest.TestCase):
                 self.assertEqual(v.fast_rate, 64)
             if t.now >= 60*NS:
                 self.assertEqual(v.minute_rate, 64)
+
+    def test_hysteresis_boundary_and_split_recovery(self):
+        t = Trace(Limits(100, 1, 10, 1))
+        v = t.run(600, 100)
+        self.assertTrue(v.sustained and v.burst)
+        v = t.run(120, 70)
+        self.assertTrue(v.burst)
+        v = t.run(180, 7)
+        self.assertTrue(v.sustained and not v.burst)
+        self.assertTrue(t.run(120, 0).sustained)
+        self.assertFalse(t.run(60, 0).episode)
+
+    def test_delayed_baseline_and_fixed_threshold(self):
+        t = Trace()
+        t.run(15*60, 0)
+        t.run(10*60, 4)
+        self.assertEqual(t.d.base, 0)
+        # Start an episode with the old absolute minimum just as the median rises.
+        t.run(5*60, 7)
+        t.run(5*60, 4)
+        t.run(5*60, 6)
+        self.assertEqual(t.d.base, 2)
+        v = t.run(60, 70)
+        self.assertTrue(v.burst)
+        self.assertEqual(v.thresholds[1], 8)
+        self.assertGreater(v.baseline, 2)
+        self.assertGreater(t.run(120, 0).thresholds[1], 8)

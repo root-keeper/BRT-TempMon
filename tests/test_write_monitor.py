@@ -79,3 +79,16 @@ class MonitorTests(unittest.TestCase):
         msg.disks[0].io_sample.boottime_ns = NS
         self.m.update(self.s, self.s.update(msg, 1000), 1000)
         self.assertEqual(self.feed(3, seconds=2.4)["a"].fast_ns, 0)
+
+    def test_disconnect_duration_and_retention(self):
+        for i in range(1, 152):
+            msg = batch(i, ("a", 1, 0, i*10*M, 0), seconds=i*10)
+            v = self.m.update(self.s, self.s.update(msg, 10000), 10000)["a"]
+        self.assertEqual(v.baseline, 1)
+        self.s.interrupt()
+        for i, sleep, expected in ((152, 589, 1), (153, 589, 1), (154, 1179, None)):
+            msg = batch(i, ("a", 1, 0, i*10*M, 0), seconds=i*10, sleep=sleep)
+            v = self.m.update(self.s, self.s.update(msg, 10000), 10000)["a"]
+            self.assertEqual(v.baseline, expected)
+            self.assertTrue(v.uncertain)
+            self.assertEqual(v.fast_ns, 10*NS if i == 153 else 0)

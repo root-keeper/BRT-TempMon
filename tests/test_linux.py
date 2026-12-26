@@ -922,3 +922,139 @@ class LinuxTests(unittest.TestCase):
         self.assertEqual(w._disk_extra.collect.call_count, 34)
         client.get_disk_smart.assert_not_called()
         client.get_fans.assert_not_called()
+
+    def test_write_controls(self):
+        from tempmon.ui.write_warnings import WriteDialog, parse_value
+        from tempmon.ui.settings_dialog import SettingsDialog
+        from tempmon.write_detector import PROFILES
+        settings = TempMonSettings.load()
+        self.assertEqual(settings.write_mode, "off")
+        self.assertEqual(parse_value("1,125"), 1.125)
+        for text in ("nan", "inf", "1e900", "1,3.2", "0x4", "1"*50):
+            with self.assertRaises(ValueError):
+                parse_value(text)
+        outer = SettingsDialog(settings, False)
+        self.addCleanup(outer.deleteLater)
+        def edit():
+            dlg = self.app.activeModalWidget()
+            dlg.mode.setCurrentIndex(2)
+            dlg.profile.setCurrentIndex(2)
+            dlg.fields["burst"].setText("0")
+            dlg.accept()
+            self.assertTrue(dlg.error.text())
+            dlg.fields["burst"].setText("10,25")
+            dlg.accept()
+        QtCore.QTimer.singleShot(0, edit)
+        outer.edit_writes()
+        self.assertEqual(settings.write_mode, "off")
+        outer.apply_to(settings)
+        settings.save()
+        settings = TempMonSettings.load()
+        self.assertEqual(settings.write_mode, "alerts")
+        self.assertEqual(settings.effective_limits().values(), (10.25, 4, 2, 2))
+        d = WriteDialog(outer, settings)
+        d.restore()
+        d.accept()
+        self.assertEqual(d.values, {})
+        self.assertEqual(d.inherited, PROFILES["high"])
+        config_file_path().write_text('{"write_limits":{"burst":1e400}}')
+        self.assertEqual(TempMonSettings.load().write_limits, {})
+
+    def test_write_cards_and_notifications(self):
+        from test_disk_stats import batch, M
+        from tempmon.magpie_client import DiskBatch
+        win = self.window_with_mock_worker()
+        w, client, frames = self.polling_worker(win._worker)
+        client.get_gpus.return_value = {}
+        w._disk_extra.collect = lambda name: disk_extra.DiskExtraData()
+        win.settings.write_mode = "alerts"
+        w.configure_writes(*win._write_config())
+        win._req_writes.connect(w.configure_writes)
+        w.snapshot_ready.connect(win._on_snapshot)
+        win.resize(400, 620)
+        win.hide()
+        with patch.object(win.tray, "showMessage") as notify:
+            for n in range(1, 33):
+                client.get_disks.return_value = DiskBatch(batch(
+                    n, ("a", 1, 0, n*70*M, 0), ("b", 2, 0, n*80*M, 0)))
+                w._poll_once()
+            self.assertFalse(win.disks_card._rows)
+            self.assertEqual(notify.call_count, 2)
+            self.assertIn("70 MiB/s", notify.call_args_list[0].args[1])
+            self.assertIn("80 MiB/s", notify.call_args_list[1].args[1])
+            win._on_snapshot(frames[-1])
+            win.show()
+            self.app.processEvents()
+            row = win.disks_card._rows["a"]
+            row["toggle"].click()
+            panel = row["panel"]
+            for lang, label in (("ru", "Всплеск записи"), ("en", "Write burst")):
+                for theme in ("auto", "dark", "light"):
+                    self.switch(win, lang, theme)
+                    self.assertEqual(row["warning"].text(), label)
+                    self.assertIn(label, panel.writes.text())
+                    self.assertIn("30/30", panel.writes.text())
+                    self.assertLessEqual(panel.width(), 400)
+                    self.assertEqual(win.width(), 400)
+            def override():
+                dlg = self.app.activeModalWidget()
+                dlg.fields["burst"].setText("128")
+                dlg.accept()
+            QtCore.QTimer.singleShot(0, override)
+            panel.configure.click()
+            self.assertEqual(len(w.write_monitor.devices), 1)
+            self.assertNotIn("8:1", config_file_path().read_text())
+            self.assertEqual(notify.call_count, 2)
+            client.get_disks.side_effect = MagpieError("lost")
+            w._poll_once()
+            self.assertEqual(row["warning"].text(), "Insufficient data")
+            self.assertIn("Episode unconfirmed", panel.writes.text())
+            client.get_disks.side_effect = None
+            client.get_disks.return_value = DiskBatch(batch(33))
+            w._poll_once()
+            self.assertFalse(win._write_overrides or win._write_sent or win._write_seen)
+
+    def test_write_cooldown(self):
+        from dataclasses import replace
+        from test_write_detector import Trace
+        from tempmon.disk_stats import Accumulator
+        win = self.window_with_mock_worker()
+        win.settings.write_mode = "card"
+        v = Trace().run(40, 70)
+        stats = Accumulator(v.key).view()
+        def snap(t, episode, entered=True, hot=False):
+            disk = DiskSnapshot("a", statistics=stats,
+                                writes=replace(v, episode=episode, entered=entered))
+            win._check_alerts(SystemSnapshot(t, CpuSnapshot(temp_c=95 if hot else 30),
+                                            [], MemorySnapshot(), [disk]))
+        with patch.object(win.tray, "showMessage") as notify, patch(
+                "tempmon.ui.main_window.time") as clock:
+            clock.monotonic.return_value = 10
+            snap(1, 1)
+            win.settings.write_mode = "alerts"
+            snap(2, 1)
+            win.settings.alerts_enabled = False
+            snap(3, 2)
+            win.settings.alerts_enabled = True
+            snap(4, 2)
+            notify.assert_not_called()
+            snap(5, 3)
+            clock.monotonic.return_value = 609
+            snap(6, 4, hot=True)
+            self.assertEqual(notify.call_count, 2)
+            self.assertEqual(notify.call_args.args[0], "CPU overheating")
+            clock.monotonic.return_value = 610
+            snap(7, 4, False)
+            snap(8, 5)
+            self.assertEqual(notify.call_count, 3)
+            win.settings.alert_cooldown_s = 900
+            clock.monotonic.return_value = 1509
+            snap(9, 6)
+            clock.monotonic.return_value = 1510
+            snap(10, 6)
+            snap(11, 7)
+            self.assertEqual(notify.call_count, 4)
+            win._worker.latest_writes = {}
+            clock.monotonic.return_value = 2510
+            snap(12, 8)
+            self.assertEqual(notify.call_count, 4)
