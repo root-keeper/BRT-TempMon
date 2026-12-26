@@ -8,7 +8,7 @@ import sys
 import tarfile
 import tempfile
 
-from component_notices import HOME, LOCK, M, ROOT, archive, checked, graph
+from component_notices import HOME, LOCK, M, ROOT, archive, checked
 
 
 def export(repo, revision, dest, files):
@@ -36,7 +36,10 @@ def stage(dest, nvtop):
     registry.mkdir(parents=True)
     spec = json.loads((M / 'platform-linux/3rdparty/nvtop/nvtop.json').read_text())
     shutil.copyfile(checked(nvtop, spec['source-hash']), inputs / 'nvtop.tar.gz')
-    required = graph('normal,build,dev')
+    metadata = json.loads(subprocess.check_output([
+        'cargo', 'metadata', '--format-version', '1', '--frozen',
+        '--filter-platform', 'x86_64-unknown-linux-gnu'], cwd=M))
+    required = {(p['name'], p['version']) for p in metadata['packages']}
     index = HOME / 'registry/index/index.crates.io-1949cf8c6b5b557f/.cache'
     for key, package in LOCK.items():
         name, version = key
