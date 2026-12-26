@@ -20,6 +20,7 @@
   "local_patches": [
     "patches/0001-minimal-warmup-flag.patch",
     "patches/0002-tempmon-storage.patch",
-    "patches/0003-reply-ownership.patch"
+    "patches/0003-reply-ownership.patch",
+    "patches/0004-telemetry-profile.patch"
   ]
 }

@@ -126,6 +126,7 @@ mod ownership {
     struct Trace {
         live: HashMap<usize, usize>,
         sent: usize,
+        last: Vec<u8>,
         freed: usize,
         result: i32,
     }
@@ -149,6 +150,7 @@ mod ownership {
     pub unsafe fn nng_send(_: nng_socket, ptr: *mut c_void, len: usize, flags: i32) -> i32 {
         let result = TRACE.with_borrow_mut(|t| {
             assert_eq!(t.live[&(ptr as usize)], len);
+            t.last = std::slice::from_raw_parts(ptr.cast(), len).to_vec();
             t.sent += 1;
             t.result
         });
@@ -167,6 +169,20 @@ mod ownership {
             }
             TRACE.with_borrow(|t| {
                 assert_eq!((t.sent, t.freed, t.live.len()), (1000, 1000, 0), "rc={result}");
+            });
+        }
+    }
+
+    #[test]
+    fn rejects_non_telemetry() {
+        use magpie_platform::ipc::{Response, ResponseBody};
+        use prost::Message;
+        for request in [&[0x52, 0][..], &[0x2a, 0], &[0xff], &[]] {
+            crate::handle_request(request, nng_socket { id: 0 });
+            TRACE.with_borrow(|t| {
+                let response = Response::decode(t.last.as_slice()).unwrap();
+                assert!(matches!(response.body, Some(ResponseBody::Error(_))));
+                assert!(t.live.is_empty());
             });
         }
     }

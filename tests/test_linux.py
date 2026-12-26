@@ -1196,3 +1196,44 @@ class LifecycleTests(unittest.TestCase):
             with self.assertRaises(MagpieError):
                 client.get_cpu()
             self.assertEqual(client.restart_count, 0)
+
+
+class TelemetryProfileTests(unittest.TestCase):
+    def test_refusal_keeps_connection(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.proto import ipc_pb2
+        client = MagpieClient(Path('fake'))
+        refused = ipc_pb2.Response()
+        refused.error.message = 'Unsupported request'
+        good = ipc_pb2.Response()
+        good.cpu.cpu.CopyFrom(wire(cpu_pb2.Cpu, total_usage_percent=10))
+        with patch.object(client, '_ensure_connected_locked') as connect:
+            connect.return_value.request.side_effect = [refused.SerializeToString(), good.SerializeToString()]
+            request = ipc_pb2.Request()
+            request.get_services.SetInParent()
+            with self.assertRaisesRegex(MagpieError, 'Unsupported request'):
+                client._send_request(request)
+            self.assertEqual(client.get_cpu().total_usage_percent, 10)
+            self.assertEqual(client.restart_count, 0)
+
+    def test_request_budget(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.proto import ipc_pb2
+        client = MagpieClient(Path('fake'))
+        req = ipc_pb2.Request()
+        req.get_disks.smart.id = 'd' * 4096
+        with patch.object(client, '_ensure_connected_locked') as connect:
+            with self.assertRaisesRegex(MagpieError, 'limit'):
+                client._send_request(req)
+            connect.assert_not_called()
+
+    def test_reply_budget_on_real_socket(self):
+        from tempmon.nng_ipc import NngReqSocket, _nng, NngSocket
+        import ctypes
+        lib = _nng()._lib
+        get_size = getattr(lib, 'nng_socket_get_size', None) or lib.nng_getopt_size
+        get_size.argtypes = [NngSocket, ctypes.c_char_p, ctypes.POINTER(ctypes.c_size_t)]
+        with NngReqSocket() as sock:
+            size = ctypes.c_size_t()
+            self.assertEqual(get_size(sock._sock, b'recv-size-max', ctypes.byref(size)), 0)
+            self.assertEqual(size.value, 16 * 1024 * 1024)

@@ -71,6 +71,10 @@ class _LibNng:
         self.nng_socket_set_ms.argtypes = [NngSocket, ctypes.c_char_p, ctypes.c_int32]
         self.nng_socket_set_ms.restype = ctypes.c_int
 
+        self.set_size = getattr(lib, "nng_socket_set_size", None) or lib.nng_setopt_size
+        self.set_size.argtypes = [NngSocket, ctypes.c_char_p, ctypes.c_size_t]
+        self.set_size.restype = ctypes.c_int
+
         self.nng_send = lib.nng_send
         self.nng_send.argtypes = [NngSocket, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
         self.nng_send.restype = ctypes.c_int
@@ -125,6 +129,12 @@ class NngReqSocket:
             raise NngError("nng_req0_open", rc, nng.strerror(rc))
         self._sock = sock
         self._closed = False
+
+        # Leave room for full process maps and multiple GPU process lists.
+        rc = nng.set_size(sock, b"recv-size-max", 16 * 1024 * 1024)
+        if rc:
+            self.close()
+            raise NngError("nng_socket_set_size", rc, nng.strerror(rc))
 
         for opt, ms in (
             (NNG_OPT_RECVTIMEO, recv_timeout_ms),

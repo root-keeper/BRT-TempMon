@@ -60,6 +60,10 @@ class MagpieError(RuntimeError):
     """Raised when Magpie IPC or process supervision fails."""
 
 
+class MagpieRefusal(MagpieError):
+    """The peer answered successfully but declined the operation."""
+
+
 class DiskBatch(list):
     """Keep the original iterable API and its atomic enumeration metadata."""
     def __init__(self, listing):
@@ -252,6 +256,8 @@ class MagpieClient:
 
     def _send_request(self, req: ipc_pb2.Request) -> ipc_pb2.Response:
         payload = req.SerializeToString()
+        if len(payload) > 4096:
+            raise MagpieRefusal("Request exceeds telemetry limit")
         with self._lock:
             last_err: Exception | None = None
             for attempt in range(2):
@@ -260,11 +266,13 @@ class MagpieClient:
                     raw = sock.request(payload)
                     resp = ipc_pb2.Response()
                     resp.ParseFromString(raw)
-                    if not resp.IsInitialized():
+                    if not resp.IsInitialized() or not resp.WhichOneof("body"):
                         raise MagpieError("Incomplete Magpie response")
                     if resp.WhichOneof("body") == "error":
-                        raise MagpieError(f"Magpie returned IPC error: {resp.error.message}")
+                        raise MagpieRefusal(f"Magpie returned IPC error: {resp.error.message}")
                     return resp
+                except MagpieRefusal:
+                    raise
                 except Exception as exc:
                     last_err = exc
                     log.warning("Magpie request attempt %d failed: %s", attempt + 1, exc)
