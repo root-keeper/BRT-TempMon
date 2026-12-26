@@ -12,6 +12,38 @@ unavailable readings as `N/A` in English or `н/д` in Russian.
 
 [Install on Debian 13 or 14](#install-or-upgrade-on-debian-amd64) · [Corresponding source](#corresponding-source-for-linux-210) · [Описание и установка на русском](docs/RELEASE_NOTES_2.1.0_RU.md)
 
+<p align="center">
+  <a href="docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" width="460" alt="TempMon in dark mode showing CPU and GPU temperatures, memory usage and two drives"></a>
+  <br><em>TempMon 2.1.0 on Linux. All screenshots use simulated telemetry.</em>
+</p>
+
+<details>
+<summary><strong>Screenshot gallery</strong> · Drive diagnostics, alerts, settings and tray</summary>
+
+<p>Open any image at full resolution.</p>
+<table>
+<tr>
+  <td align="center"><a href="docs/screenshots/drive-activity.png"><img src="docs/screenshots/drive-activity.png" width="340" alt="Session totals and a write burst above the 64 MiB/s threshold"></a><br>Drive statistics and write burst · Light</td>
+  <td align="center"><a href="docs/screenshots/settings-ru.png"><img src="docs/screenshots/settings-ru.png" width="280" alt="Russian settings for polling, temperature thresholds and desktop notifications"></a><br>Settings in Russian · KDE Breeze Light</td>
+</tr>
+<tr>
+  <td align="center"><a href="docs/screenshots/smart-nvme.png"><img src="docs/screenshots/smart-nvme.png" width="255" alt="NVMe spare capacity, wear, temperature sensors and error counts"></a><br>NVMe SMART · Dark</td>
+  <td align="center"><a href="docs/screenshots/smart-sata.png"><img src="docs/screenshots/smart-sata.png" width="365" alt="SATA SSD health and normalized ATA attributes"></a><br>SATA SMART · KDE Breeze Light</td>
+</tr>
+<tr>
+  <td align="center"><a href="docs/screenshots/write-warnings.png"><img src="docs/screenshots/write-warnings.png" width="350" alt="Write warning mode, sensitivity and thresholds for two time windows"></a><br>Write monitoring and notifications</td>
+  <td align="center"><a href="docs/screenshots/tray-menu.png"><img src="docs/screenshots/tray-menu.png" width="350" alt="Tray menu with live readings and diagnostic export"></a><br>Tray menu and diagnostic export</td>
+</tr>
+</table>
+
+<p align="center">
+  <a href="docs/screenshots/tray-cool.png"><img src="docs/screenshots/tray-cool.png" width="64" alt="Green tray icon at low temperatures"></a> &nbsp;
+  <a href="docs/screenshots/tray-warm.png"><img src="docs/screenshots/tray-warm.png" width="64" alt="Amber tray icon at warmer temperatures"></a> &nbsp;
+  <a href="docs/screenshots/tray-hot.png"><img src="docs/screenshots/tray-hot.png" width="64" alt="Red tray icon at high temperatures"></a>
+  <br>CPU (C) and GPU (G) temperatures with RAM usage (R)
+</p>
+</details>
+
 ## Linux disk statistics
 
 Open **Drives → Statistics** (**Накопители → Статистика**) on any drive.
