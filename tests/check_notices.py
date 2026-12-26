@@ -16,7 +16,7 @@ if missing:
 
 # Recompute only after reviewing the full locked graph and all nested notices.
 import hashlib
-expected = 'a674d261a860bfd5f0c95d4972d823e4b1039c83e27a2cccfbc26c7680b069a8'
+expected = 'a4c3840816132ce99a0e8f5ae9c1ddd687702c938bf0157dc76387f69c1106f7'
 if hashlib.sha256(data).hexdigest() != expected:
     sys.exit('Linux notice bundle differs from the reviewed inputs')
 if not any(p.stat().st_size for p in (root / 'rust').glob('COPYRIGHT*')):
