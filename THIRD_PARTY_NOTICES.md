@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-BRT™ TempMon (Linux 2.0.1, experimental Windows 2.0.0) (Copyright (C) 2026 ByReT (FqU)) integrates and redistributes
+BRT™ TempMon (Linux 2.1.0, experimental Windows 2.0.0) (Copyright (C) 2026 ByReT (FqU)) integrates and redistributes
 components from the following open-source projects.
 
 ## 1. Magpie (Mission Center Data Gatherer / `gng`)
@@ -14,6 +14,13 @@ components from the following open-source projects.
   ([patch](third_party/magpie/patches/0001-minimal-warmup-flag.patch)) to skip
   startup warm-up of unused subsystems (apps, services, network, batteries,
   processes) when invoked by BRT™ TempMon.
+- **TempMon storage profile** ([patch](third_party/magpie/patches/0002-tempmon-storage.patch), 2026-12-26).
+  This cumulative patch also adds validated block I/O samples, generation checks
+  and optional proto2 fields for session statistics. Manual SMART diagnostics
+  include partial ATA and NVMe results, source validity and indexed sensors.
+  The vendored binary enables the Cargo feature `tempmon-storage` by default.
+  It uses cached UDisks temperatures and kernel mount metadata, skips filesystem
+  usage queries and avoids a disk refresh after manual SMART requests.
 - **Additional details:** [third_party/magpie/THIRD_PARTY_NOTICES.md](third_party/magpie/THIRD_PARTY_NOTICES.md)
 
 ## 2. nvtop (GPU information library, bundled via Magpie)
@@ -88,6 +95,7 @@ BRT™ TempMon's own source code and documentation are licensed under
 [COPYRIGHT](COPYRIGHT)). Third-party components retain their original licenses,
 copyrights and notices and are not relicensed by this project. Protobuf
 definitions in `tempmon/proto/` are generated directly from Magpie's original
-`.proto` files (`third_party/magpie/src/types/src/*.proto`), preserving all
-copyright headers. The separate hwdb data terms (`GPL-2.0` / `LGPL-2.1` and
+`.proto` files (`third_party/magpie/src/types/src/*.proto`). See COMPONENTS.txt for attribution. The separate hwdb data terms (`GPL-2.0` / `LGPL-2.1` and
 `CC BY 4.0` for the Wi-Fi data) continue to apply to those data files.
+
+The Linux package includes COMPONENTS.txt with the Cargo index, nested grants, native notices and schema headers. Generated bindings omit some original headers. See scripts/component_notices.py in the project root.

@@ -21,21 +21,15 @@ for tool in cargo git python3; do
     fi
 done
 
-# Apply local minimal patches idempotently
-for p in "$MAGPIE_DIR"/patches/*.patch; do
-    [[ -e "$p" ]] || continue
-    if git -C "$SRC_DIR" apply --reverse --check "$p" >/dev/null 2>&1; then
-        echo "[build_magpie] Patch already applied: $(basename "$p")"
-    else
-        echo "[build_magpie] Applying patch: $(basename "$p")"
-        git -C "$SRC_DIR" apply "$p"
-    fi
-done
+cd "$ROOT_DIR"
+export NVTOP_ARCHIVE="${NVTOP_ARCHIVE:-$ROOT_DIR/inputs/nvtop.tar.gz}"
+python3 scripts/prepare_magpie.py "$NVTOP_ARCHIVE"
+export NVTOP_ARCHIVE="$(realpath "$NVTOP_ARCHIVE")"
 
 echo "[build_magpie] Building Magpie release binary..."
 CARGO_ARGS=(build --release --locked --manifest-path "$SRC_DIR/Cargo.toml")
 if [[ "${MAGPIE_OFFLINE:-0}" == "1" ]]; then
-    CARGO_ARGS+=(--offline)
+    CARGO_ARGS+=(--frozen)
 fi
 
 cargo "${CARGO_ARGS[@]}"

@@ -28,6 +28,7 @@ impl<'a> TryFrom<&'a str> for TestResult {
     fn try_from(value: &'a str) -> Result<Self, Self::Error> {
         match value {
             "success" => Ok(TestResult::Success),
+            "interrupted" => Ok(TestResult::Interrupted),
             "aborted" => Ok(TestResult::Aborted),
             "fatal" => Ok(TestResult::FatalError),
             "fatal_error" => Ok(TestResult::FatalError),

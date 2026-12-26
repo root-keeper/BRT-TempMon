@@ -18,190 +18,196 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-use std::fmt::Write;
-use std::time::Instant;
+use magpie_platform::disks::{Disk, IoSample};
+use std::{fs, path::Path};
 
-use arrayvec::ArrayString;
-
-use crate::beginning_of_time;
-use magpie_platform::disks::Disk;
-
-const IDX_READ_IOS: usize = 0;
-const IDX_READ_SECTORS: usize = 2;
-const IDX_READ_TICKS: usize = 3;
-const IDX_WRITE_IOS: usize = 4;
-const IDX_WRITE_SECTORS: usize = 6;
-const IDX_WRITE_TICKS: usize = 7;
-const IDX_IO_TICKS: usize = 9;
-const IDX_DISCARD_IOS: usize = 11;
-const IDX_DISCARD_TICKS: usize = 14;
-const IDX_FLUSH_IOS: usize = 15;
-const IDX_FLUSH_TICKS: usize = 16;
-
-pub struct Stats {
-    sectors_read: u64,
-    sectors_written: u64,
-
-    read_ios: u64,
-    write_ios: u64,
-    discard_ios: u64,
-    flush_ios: u64,
-    io_total_time_ms: u64,
-
-    read_ticks_weighted_ms: u64,
-    write_ticks_weighted_ms: u64,
-    discard_ticks_weighted_ms: u64,
-    flush_ticks_weighted_ms: u64,
-
-    read_time: Instant,
+pub fn clock(id: libc::clockid_t) -> Option<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: ts is writable and only used on success.
+    if unsafe { libc::clock_gettime(id, &mut ts) } != 0 {
+        return None;
+    }
+    u64::try_from(ts.tv_sec)
+        .ok()?
+        .checked_mul(1_000_000_000)?
+        .checked_add(u64::try_from(ts.tv_nsec).ok()?)
 }
 
-impl Default for Stats {
-    fn default() -> Self {
-        Self {
-            sectors_read: 0,
-            sectors_written: 0,
+pub fn generation(path: &Path) -> Option<u64> {
+    fs::read_to_string(path.join("diskseq"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|v| *v > 0)
+}
 
-            read_ios: 0,
-            write_ios: 0,
-            discard_ios: 0,
-            flush_ios: 0,
-            io_total_time_ms: 0,
-
-            read_ticks_weighted_ms: 0,
-            write_ticks_weighted_ms: 0,
-            discard_ticks_weighted_ms: 0,
-            flush_ticks_weighted_ms: 0,
-
-            read_time: beginning_of_time(),
-        }
+// Never infer physical identity from a model, serial, or transport.
+// A validated whole leaf is still only an OS-visible block device.
+pub fn leaf(sys: &Path, path: &Path) -> Option<String> {
+    let dev = fs::read_to_string(path.join("dev")).ok()?;
+    let (a, b) = dev.trim().split_once(':')?;
+    let dev = format!("{}:{}", a.parse::<u32>().ok()?, b.parse::<u32>().ok()?);
+    let real = path.canonicalize().ok()?;
+    let name = path.file_name()?.to_str()?;
+    if real != sys.join("dev/block").join(&dev).canonicalize().ok()?
+        || real.starts_with(sys.join("devices/virtual/block"))
+        || path.join("partition").try_exists().ok()?
+        || fs::read_dir(path.join("slaves")).ok()?.next().is_some()
+        || [
+            "dm-", "md", "loop", "ram", "zram", "nbd", "rbd", "sr", "drbd", "zd",
+        ]
+        .iter()
+        .any(|p| name.starts_with(p))
+        || (name.starts_with("mmcblk") && (name.contains("boot") || name.ends_with("rpmb")))
+    {
+        return None;
     }
+    Some(dev)
+}
+
+pub struct Stats {
+    fields: [u64; 17],
+    mono: u64,
+    boot: u64,
 }
 
 impl Stats {
-    pub fn load(device_id: &str) -> Self {
-        let mut stat_path = ArrayString::<256>::new();
-        if let Err(e) = write!(&mut stat_path, "/sys/block/{device_id}/stat") {
-            log::warn!("Failed to format disk stat path: {e:?}");
-            return Self::default();
-        }
-
-        let stats = match std::fs::read_to_string(stat_path.as_str()) {
-            Ok(stats) => stats,
-            Err(e) => {
-                log::warn!("Failed to read disk stats: {e:?}");
-                return Self::default();
+    fn parse(text: &str, mono: u64, boot: u64) -> Option<Self> {
+        let mut fields = [0u64; 17];
+        let mut n = 0;
+        for token in text.split_ascii_whitespace() {
+            if !token.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
             }
-        };
-        let stats = stats.trim();
-
-        let mut read_ios = 0;
-        let mut sectors_read = 0;
-        let mut read_ticks_weighted_ms = 0;
-        let mut write_ios = 0;
-        let mut sectors_written = 0;
-        let mut write_ticks_weighted_ms = 0;
-        let mut io_total_time_ms: u64 = 0;
-        let mut discard_ios = 0;
-        let mut discard_ticks_weighted_ms = 0;
-        let mut flush_ios = 0;
-        let mut flush_ticks_weighted_ms = 0;
-
-        for (i, entry) in stats
-            .split_whitespace()
-            .enumerate()
-            .map(|(i, v)| (i, v.trim()))
-        {
-            match i {
-                IDX_READ_IOS => read_ios = entry.parse::<u64>().unwrap_or(0),
-                IDX_READ_SECTORS => sectors_read = entry.parse::<u64>().unwrap_or(0),
-                IDX_READ_TICKS => read_ticks_weighted_ms = entry.parse::<u64>().unwrap_or(0),
-                IDX_WRITE_IOS => write_ios = entry.parse::<u64>().unwrap_or(0),
-                IDX_WRITE_SECTORS => sectors_written = entry.parse::<u64>().unwrap_or(0),
-                IDX_WRITE_TICKS => write_ticks_weighted_ms = entry.parse::<u64>().unwrap_or(0),
-                IDX_IO_TICKS => {
-                    io_total_time_ms = entry.parse::<u64>().unwrap_or(0);
-                }
-                IDX_DISCARD_IOS => discard_ios = entry.parse::<u64>().unwrap_or(0),
-                IDX_DISCARD_TICKS => discard_ticks_weighted_ms = entry.parse::<u64>().unwrap_or(0),
-                IDX_FLUSH_IOS => flush_ios = entry.parse::<u64>().unwrap_or(0),
-                IDX_FLUSH_TICKS => {
-                    flush_ticks_weighted_ms = entry.parse::<u64>().unwrap_or(0);
-                    break;
-                }
-                _ => (),
+            let value = token.parse().ok()?;
+            if n < fields.len() {
+                fields[n] = value;
             }
+            n += 1;
         }
+        if !matches!(n, 11 | 15 | 17..) {
+            return None;
+        }
+        fields[2] = fields[2].checked_mul(512)?;
+        fields[6] = fields[6].checked_mul(512)?;
+        Some(Self { fields, mono, boot })
+    }
 
-        Self {
-            sectors_read,
-            sectors_written,
+    pub fn sample(path: &Path, disk: &mut Disk, prev: &mut Option<Self>, mut io: IoSample) {
+        io.valid = Some(false);
+        io.rates_valid = Some(false);
+        let next = (|| {
+            let mono = clock(libc::CLOCK_MONOTONIC)?;
+            let boot = clock(libc::CLOCK_BOOTTIME)?;
+            Self::parse(&fs::read_to_string(path.join("stat")).ok()?, mono, boot)
+        })();
+        if let Some(new) = next {
+            let f = new.fields;
+            io.valid = Some(true);
+            io.monotonic_ns = Some(new.mono);
+            io.boottime_ns = Some(new.boot);
+            io.io_ticks_ms = Some(f[9]);
+            disk.rx_bytes_total = f[2];
+            disk.tx_bytes_total = f[6];
+            if let Some(old) = prev.as_ref() {
+                let dt = new.mono.saturating_sub(old.mono);
+                let db = new.boot.saturating_sub(old.boot);
+                if dt > 0
+                    && db.abs_diff(dt) <= 250_000_000
+                    && [2, 6, 9].iter().all(|&i| f[i] >= old.fields[i])
+                {
+                    let delta = |i: usize| f[i].saturating_sub(old.fields[i]) as f64;
+                    let secs = dt as f64 / 1e9;
+                    disk.rx_speed_bytes_ps = (delta(2) / secs).round() as u64;
+                    disk.tx_speed_bytes_ps = (delta(6) / secs).round() as u64;
+                    disk.busy_percent = (delta(9) / secs / 10.).min(100.) as f32;
+                    let ops = delta(0) + delta(4) + delta(11) + delta(15);
+                    disk.response_time_ms = if ops > 0. {
+                        ((delta(3) + delta(7) + delta(14) + delta(16)) / ops) as f32
+                    } else {
+                        0.
+                    };
+                    io.rates_valid = Some(true);
+                }
+            }
+            *prev = Some(new);
+        }
+        disk.io_sample = Some(io);
+    }
+}
 
-            read_ios,
-            write_ios,
-            discard_ios,
-            flush_ios,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
 
-            io_total_time_ms,
-            read_ticks_weighted_ms,
-            write_ticks_weighted_ms,
-            discard_ticks_weighted_ms,
-            flush_ticks_weighted_ms,
-
-            read_time: Instant::now(),
+    #[test]
+    fn storage_stat_groups_overflow() {
+        for n in 0..=18 {
+            let text = "1 ".repeat(n);
+            assert_eq!(
+                Stats::parse(&text, 1, 1).is_some(),
+                matches!(n, 11 | 15 | 17 | 18)
+            );
+        }
+        for bad in ["-1", "x", "18446744073709551616", "36028797018963968"] {
+            assert!(Stats::parse(&format!("1 1 {bad} 0 0 0 0 0 0 0 0"), 1, 1).is_none());
         }
     }
 
-    pub fn update(&mut self, other: &Stats, disk: &mut Disk) {
-        let elapsed = other.read_time.elapsed().as_secs_f32();
-
-        // Do what iostats %util does; take the time the disk had at least one ongoing request and
-        // divide it by the time elapsed since the last read. This gives us the percentage of time
-        // the disk was busy.
-        let delta_io_time_ms = self.io_total_time_ms.saturating_sub(other.io_total_time_ms);
-        // ms / (s * 1000) * 100 == ms / (s * 10)
-        disk.busy_percent = (delta_io_time_ms as f32 / (elapsed * 10.0)).min(100.);
-
-        let delta_read_ticks_weighted_ms = self
-            .read_ticks_weighted_ms
-            .saturating_sub(other.read_ticks_weighted_ms);
-        let delta_write_ticks_weighted_ms = self
-            .write_ticks_weighted_ms
-            .saturating_sub(other.write_ticks_weighted_ms);
-        let delta_discard_ticks_weighted_ms = self
-            .discard_ticks_weighted_ms
-            .saturating_sub(other.discard_ticks_weighted_ms);
-        let delta_flush_ticks_weighted_ms = self
-            .flush_ticks_weighted_ms
-            .saturating_sub(other.flush_ticks_weighted_ms);
-        let delta_ticks_weighted_ms = delta_read_ticks_weighted_ms
-            + delta_write_ticks_weighted_ms
-            + delta_discard_ticks_weighted_ms
-            + delta_flush_ticks_weighted_ms;
-
-        let delta_read_ios = self.read_ios.saturating_sub(other.read_ios);
-        let delta_write_ios = self.write_ios.saturating_sub(other.write_ios);
-        let delta_discard_ios = self.discard_ios.saturating_sub(other.discard_ios);
-        let delta_flush_ios = self.flush_ios.saturating_sub(other.flush_ios);
-
-        let delta_ios = delta_read_ios + delta_write_ios + delta_discard_ios + delta_flush_ios;
-        disk.response_time_ms = if delta_ios > 0 {
-            // The number of milliseconds the disk spent processing requests divided by the number
-            // of requests processed gives us the average response time in milliseconds.
-            delta_ticks_weighted_ms as f32 / delta_ios as f32
-        } else {
-            0.
-        };
-
-        let read_speed =
-            (self.sectors_read.saturating_sub(other.sectors_read) as f32 * 512.) / elapsed;
-        disk.rx_speed_bytes_ps = read_speed.round() as u64;
-
-        let write_speed =
-            (self.sectors_written.saturating_sub(other.sectors_written) as f32 * 512.) / elapsed;
-        disk.tx_speed_bytes_ps = write_speed.round() as u64;
-
-        disk.rx_bytes_total = self.sectors_read * 512;
-        disk.tx_bytes_total = self.sectors_written * 512;
+    #[test]
+    fn storage_generation_topology_and_failed_read() {
+        let sys = std::env::temp_dir().join(format!("magpie-io-{}", std::process::id()));
+        fs::create_dir(&sys).unwrap();
+        fs::create_dir_all(sys.join("dev/block")).unwrap();
+        fs::create_dir(sys.join("block")).unwrap();
+        for name in [
+            "sda",
+            "nvme0n1",
+            "nvme0n2",
+            "mmcblk1",
+            "mmcblk1boot0",
+            "dm-0",
+            "md1",
+            "sr0",
+            "vda",
+        ] {
+            let dir = sys.join("block").join(name);
+            fs::create_dir_all(dir.join("slaves")).unwrap();
+            fs::create_dir_all(dir.join("holders/md0")).unwrap();
+            fs::write(dir.join("dev"), "8:0").unwrap();
+            let link = sys.join("dev/block/8:0");
+            symlink(&dir, &link).unwrap();
+            assert_eq!(
+                leaf(&sys, &dir).is_some(),
+                matches!(name, "sda" | "nvme0n1" | "nvme0n2" | "mmcblk1" | "vda")
+            );
+            fs::write(dir.join("slaves/sdb"), "").unwrap();
+            assert!(leaf(&sys, &dir).is_none());
+            fs::remove_file(dir.join("slaves/sdb")).unwrap();
+            fs::write(dir.join("partition"), "1").unwrap();
+            assert!(leaf(&sys, &dir).is_none());
+            fs::remove_file(link).unwrap();
+        }
+        let dir = sys.join("block/sda");
+        let mut disk = Disk::default();
+        let mut prev = None;
+        fs::write(dir.join("diskseq"), "123").unwrap();
+        let before = generation(&dir);
+        fs::write(dir.join("stat"), "0 0 8 0 0 0 0 0 0 45 0").unwrap();
+        Stats::sample(&dir, &mut disk, &mut prev, IoSample::default());
+        assert_eq!(disk.rx_bytes_total, 4096);
+        assert_eq!(disk.io_sample.as_ref().unwrap().io_ticks_ms, Some(45));
+        fs::remove_file(dir.join("stat")).unwrap();
+        Stats::sample(&dir, &mut disk, &mut prev, IoSample::default());
+        assert_eq!(disk.io_sample.unwrap().valid, Some(false));
+        assert_eq!(prev.unwrap().fields[2], 4096);
+        fs::write(dir.join("diskseq"), "124").unwrap();
+        assert_ne!(before, generation(&dir));
+        fs::remove_dir_all(sys).unwrap();
     }
 }

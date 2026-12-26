@@ -6,13 +6,16 @@ import logging
 import math
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 
 from tempmon.collectors import CpuExtraCollector, DiskExtraCollector, GpuExtraCollector
+from tempmon.smart import Request, decode
+from tempmon.write_monitor import WriteMonitor
+from tempmon.disk_stats import Sessions
 from tempmon.magpie_client import MagpieClient, MagpieError
 from tempmon.models import (
     CpuSnapshot,
-    DiskSmartSnapshot,
     DiskSnapshot,
     GpuProcessInfo,
     GpuSnapshot,
@@ -41,14 +44,6 @@ _PROC_KIND_NAMES = {
     gpus_pb2.Process.Kind.Compute: "Compute",
     gpus_pb2.Process.Kind.GraphicalCompute: "3D+Compute",
 }
-
-_SMART_RESULT_NAMES = {
-    disks_pb2.SmartData.TestResult.Success: "OK",
-    disks_pb2.SmartData.TestResult.Aborted: "Aborted",
-    disks_pb2.SmartData.TestResult.FatalError: "Fatal Error",
-    disks_pb2.SmartData.TestResult.InProgress: "In Progress",
-}
-
 
 def _finite(value: float) -> float | None:
     """Discard undefined samples before history, alerts or Qt receive them."""
@@ -127,7 +122,7 @@ class TelemetryHistory:
         for stale in set(self.disk_busy.keys()) - active_disks:
             del self.disk_busy[stale]
         for disk in snap.disks:
-            if disk.busy_pct is not None:
+            if not disk.io_stale and disk.busy_pct is not None:
                 self.disk_busy.setdefault(disk.disk_id, deque(maxlen=self.maxlen)).append(
                     disk.busy_pct
                 )
@@ -138,7 +133,7 @@ class TelemetryWorker(QtCore.QObject):
 
     stopped = Signal()
     snapshot_ready = Signal(object)
-    smart_ready = Signal(str, object, str)  # disk_id, DiskSmartSnapshot | None, error_msg
+    smart_ready = Signal(object, object, str)  # Request, DiskSmartSnapshot | None, error_msg
 
     def __init__(
         self,
@@ -150,17 +145,23 @@ class TelemetryWorker(QtCore.QObject):
         self._interval_ms = max(500, interval_ms)
         self._slow_interval_ms = max(2000, slow_interval_ms)
         self._window_visible = True
-        self._gpu_details_expanded = True
+        self._gpu_details: dict[str, bool] = {}
+        self._default_gpu_details = True
         self._show_gpu_processes = False
 
         self._client: MagpieClient | None = None
         self._cpu_extra = CpuExtraCollector()
         self._gpu_extra = GpuExtraCollector()
+        self.sessions = Sessions()
+        self.write_monitor = WriteMonitor()
+        # Replace as a whole. GUI checks queued entries against immutable observations.
+        self.latest_writes = None
+        self._disk_rows: list[DiskSnapshot] = []
         self._disk_extra = DiskExtraCollector()
         self._gpu_hwmon_cache: dict[str, int | None] = {}
         self._proc_name_cache: dict[int, tuple[float, str]] = {}
-        self._last_slow_ts = 0.0
-        self._cached_fans: list = []
+        self._last_fan_attempt: float | None = None
+        self._cached_fans: list | None = None
         self._timer: QtCore.QTimer | None = None
         self._stopped = False
 
@@ -170,12 +171,12 @@ class TelemetryWorker(QtCore.QObject):
     def start_worker(self) -> None:
         self._stopped = False
         try:
-            self._client = MagpieClient(minimal_warmup=True)
+            self._client = MagpieClient(minimal_warmup=True, interrupted=QtCore.QThread.currentThread().isInterruptionRequested)
             self._client.start(timeout_s=8.0)
         except Exception as exc:
             log.error("Failed to start Magpie on worker init: %s", exc)
 
-        if self.thread().isInterruptionRequested():
+        if QtCore.QThread.currentThread().isInterruptionRequested():
             return
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(self._interval_ms)
@@ -203,63 +204,32 @@ class TelemetryWorker(QtCore.QObject):
         if self._timer is not None:
             self._timer.setInterval(self._interval_ms)
 
-    @Slot(bool, bool, bool)
+    @Slot(bool, object, bool, bool)
     def set_view_flags(
         self,
         window_visible: bool,
-        gpu_details_expanded: bool,
+        gpu_details: dict[str, bool],
+        default_gpu_details: bool,
         show_gpu_processes: bool,
     ) -> None:
         self._window_visible = window_visible
-        self._gpu_details_expanded = gpu_details_expanded
+        self._gpu_details = dict(gpu_details)
+        self._default_gpu_details = default_gpu_details
         self._show_gpu_processes = show_gpu_processes
 
-    @Slot(str)
-    def fetch_disk_smart(self, disk_id: str) -> None:
-        if self._stopped or self._client is None:
-            self.smart_ready.emit(disk_id, None, "unavailable")
+    @Slot(object)
+    def fetch_disk_smart(self, request: Request) -> None:
+        if self._stopped or QtCore.QThread.currentThread().isInterruptionRequested() or self._client is None:
+            self.smart_ready.emit(request, None, "unavailable")
             return
         try:
-            raw = self._client.get_disk_smart(disk_id)
-            if raw is None:
-                self.smart_ready.emit(disk_id, None, "no_data")
-                return
-            iface = "NVMe" if raw.WhichOneof("data") == "nvme" else "ATA"
-            test_res = (
-                _SMART_RESULT_NAMES.get(raw.test_result, f"Code {raw.test_result}")
-                if raw.HasField("test_result")
-                else None
-            )
-            snap = DiskSmartSnapshot(
-                disk_id=disk_id,
-                interface=iface,
-                test_result=test_res,
-                powered_on_hours=raw.powered_on_seconds / 3600.0,
-            )
-            if iface == "NVMe":
-                nv = raw.nvme
-                snap.percent_used = nv.percent_used if nv.HasField("percent_used") else None
-                snap.avail_spare = nv.avail_spare if nv.HasField("avail_spare") else None
-                snap.media_errors = nv.media_errors if nv.HasField("media_errors") else None
-                snap.unsafe_shutdowns = (
-                    nv.unsafe_shutdowns if nv.HasField("unsafe_shutdowns") else None
-                )
-                snap.power_cycles = nv.power_cycles if nv.HasField("power_cycles") else None
-                snap.total_read_bytes = (
-                    nv.total_data_read if nv.HasField("total_data_read") else None
-                )
-                snap.total_written_bytes = (
-                    nv.total_data_written if nv.HasField("total_data_written") else None
-                )
-            elif raw.WhichOneof("data") == "ata":
-                for attr in raw.ata.attributes:
-                    snap.ata_attributes.append(
-                        (attr.id, attr.name, attr.value, attr.worst, attr.threshold, attr.pretty, attr.pretty_unit)
-                    )
-            self.smart_ready.emit(disk_id, snap, "")
-        except Exception as exc:
-            log.warning("SMART request failed: %s", exc)
-            self.smart_ready.emit(disk_id, None, "read_error")
+            expected = request.generation[0] if request.generation else None
+            raw = self._client.get_disk_smart(request.disk_id, expected)
+            snap = decode(request.disk_id, raw) if raw is not None else None
+        except Exception:
+            self.smart_ready.emit(request, None, "read_error")
+            return
+        self.smart_ready.emit(request, snap, "" if snap else "no_data")
 
     def _get_proc_name(self, pid: int, now: float) -> str:
         cached = self._proc_name_cache.get(pid)
@@ -274,15 +244,31 @@ class TelemetryWorker(QtCore.QObject):
             }
         return name
 
+    @Slot(object, object)
+    def reset_statistics(self, key, barrier):
+        previous = self.sessions.active.get(key)
+        self.sessions.reset(key, barrier)
+        if previous is not self.sessions.active.get(key):
+            self.write_monitor.reset(key)
+            if self.latest_writes:
+                self.latest_writes = {name: v for name, v in self.latest_writes.items() if v.key != key}
+
+    @Slot(object, object)
+    def configure_writes(self, default, overrides):
+        self.write_monitor.configure(default, overrides)
+        if self.latest_writes:
+            self.latest_writes = {name: v for name, v in self.latest_writes.items()
+                                  if v.key in self.write_monitor.devices}
+
     @Slot()
     def _poll_once(self) -> None:
-        if self._stopped:
+        if self._stopped or QtCore.QThread.currentThread().isInterruptionRequested():
             return
 
         now = time.monotonic()
         if self._client is None:
             try:
-                self._client = MagpieClient(minimal_warmup=True)
+                self._client = MagpieClient(minimal_warmup=True, interrupted=QtCore.QThread.currentThread().isInterruptionRequested)
                 self._client.start(timeout_s=8.0)
             except Exception as exc:
                 snap = SystemSnapshot(
@@ -297,8 +283,6 @@ class TelemetryWorker(QtCore.QObject):
                 return
 
         include_cpu_details = self._window_visible
-        include_gpu_details = self._window_visible
-        do_slow = (now - self._last_slow_ts) * 1000.0 >= self._slow_interval_ms
 
         magpie_error: str | None = None
         try:
@@ -306,10 +290,10 @@ class TelemetryWorker(QtCore.QObject):
             m_gpus = self._client.get_gpus()
             m_mem = self._client.get_memory()
             m_disks = self._client.get_disks()
-            if self._window_visible and (do_slow or not self._cached_fans):
-                self._cached_fans = self._client.get_fans()
-                self._last_slow_ts = now
         except MagpieError as exc:
+            self.latest_writes = {}
+            self.sessions.interrupt()
+            self._gpu_extra.reset_missing_baselines(())
             log.debug("Magpie telemetry failed: %s", exc)
             magpie_error = str(exc)
             snap = SystemSnapshot(
@@ -348,44 +332,57 @@ class TelemetryWorker(QtCore.QObject):
             throttle_summary=cpu_extra.throttle_summary,
         )
 
+        # No attempt yet, failed attempt (None), and successful empty list are distinct.
+        refresh_fans = self._window_visible and (
+            self._last_fan_attempt is None
+            or (now - self._last_fan_attempt) * 1000 >= self._slow_interval_ms
+        )
+        if refresh_fans:
+            self._last_fan_attempt = now
+            try:
+                self._cached_fans = self._client.get_fans()
+            except (MagpieError, OSError) as exc:
+                log.debug("Fan telemetry failed: %s", exc)
+                self._cached_fans = None
+
         # Map Magpie fans by hwmon_index
         fans_by_hwmon: dict[int, tuple[float | None, float | None]] = {}
-        for f in self._cached_fans:
+        for f in self._cached_fans or ():
             pwm = _finite(f.pwm_percent) if f.HasField("pwm_percent") else None
             fans_by_hwmon.setdefault(f.hwmon_index, (_finite(f.rpm), pwm))
 
         # ── GPUs ─────────────────────────────────────────────────────────
         gpus: list[GpuSnapshot] = []
+        self._gpu_extra.reset_missing_baselines(m_gpus)
         for gid in sorted(m_gpus.keys()):
             mg = m_gpus[gid]
-            if gid not in self._gpu_hwmon_cache:
+            if gid not in self._gpu_hwmon_cache or (refresh_fans and self._gpu_hwmon_cache[gid] is None):
                 self._gpu_hwmon_cache[gid] = _gpu_hwmon_index(gid)
             hw_idx = self._gpu_hwmon_cache[gid]
-            need_gtt = not mg.HasField("total_shared_memory")
+            details = self._window_visible and self._gpu_details.get(gid, self._default_gpu_details)
+            util_pct = _finite(mg.utilization_percent) if mg.HasField("utilization_percent") else None
+            clock = _finite(mg.clock_speed_mhz) if mg.HasField("clock_speed_mhz") else None
+            fan_rpm, fan_pwm = fans_by_hwmon.get(hw_idx, (None, None)) if hw_idx is not None else (None, None)
+            if mg.HasField("fan_speed_percent"):
+                gpu_pwm = _finite(mg.fan_speed_percent)
+                if gpu_pwm is not None:
+                    fan_pwm = gpu_pwm
             g_extra = self._gpu_extra.collect(
                 gid,
-                include_details=include_gpu_details,
-                need_gtt=need_gtt,
+                include_details=details,
+                need_gtt=self._window_visible and not (
+                    mg.HasField("total_shared_memory") and mg.HasField("used_shared_memory")
+                ),
+                need_clock=self._window_visible and clock is None,
+                need_load=self._window_visible and util_pct is None,
+                need_rpm=fan_rpm is None,
+                need_pwm=fan_pwm is None,
             )
-
-            util_pct = (
-                _finite(mg.utilization_percent)
-                if mg.HasField("utilization_percent")
-                else g_extra.utilization_pct
-            )
-            power_card = (
-                _finite(mg.power_draw_watts)
-                if mg.HasField("power_draw_watts")
-                else g_extra.power_card_w
-            )
-            fan_rpm: float | None = None
-            fan_pwm: float | None = (
-                _finite(mg.fan_speed_percent) if mg.HasField("fan_speed_percent") else None
-            )
-            if hw_idx is not None and hw_idx in fans_by_hwmon:
-                fan_rpm, magpie_pwm = fans_by_hwmon[hw_idx]
-                if fan_pwm is None:
-                    fan_pwm = magpie_pwm
+            if util_pct is None:
+                util_pct = g_extra.utilization_pct
+            power_card = _finite(mg.power_draw_watts) if mg.HasField("power_draw_watts") else None
+            if power_card is None:
+                power_card = g_extra.power_card_w
             if fan_rpm is None:
                 fan_rpm = g_extra.fan_rpm
             if fan_pwm is None:
@@ -421,7 +418,7 @@ class TelemetryWorker(QtCore.QObject):
                 vk_ver = f"{v.major}.{v.minor}.{v.patch}" if v.HasField("patch") else f"{v.major}.{v.minor}"
 
             procs: list[GpuProcessInfo] = []
-            if self._window_visible and self._show_gpu_processes:
+            if details and self._show_gpu_processes:
                 for pid, mp in mg.processes.items():
                     pe = g_extra.proc_engines.get(pid, {})
                     gpu_p = (
@@ -496,9 +493,7 @@ class TelemetryWorker(QtCore.QObject):
                     if mg.HasField("max_power_draw_watts")
                     else None,
                     voltage_v=g_extra.voltage_v,
-                    clock_mhz=_finite(mg.clock_speed_mhz)
-                    if mg.HasField("clock_speed_mhz")
-                    else g_extra.gt0_clock_mhz,
+                    clock_mhz=clock if clock is not None else g_extra.gt0_clock_mhz,
                     clock_max_mhz=_finite(mg.max_clock_speed_mhz)
                     if mg.HasField("max_clock_speed_mhz")
                     else g_extra.gt0_max_mhz,
@@ -551,16 +546,30 @@ class TelemetryWorker(QtCore.QObject):
         )
 
         # ── Disks ────────────────────────────────────────────────────────
+        listing = getattr(m_disks, "listing", None)
+        old_names = self.sessions.names.copy()
+        fresh = self.sessions.update(listing, self._interval_ms)
+        try:
+            writes = self.write_monitor.update(self.sessions, fresh, self._interval_ms)
+        except Exception:
+            writes = {}
+            for key in list(self.write_monitor.devices):
+                self.write_monitor.reset(key)
+        for name, key in old_names.items():
+            if self.sessions.names.get(name) != key:
+                self.history.disk_busy.pop(name, None)
         disks: list[DiskSnapshot] = []
-        for md in sorted(m_disks, key=lambda x: (not x.is_system, x.id)):
+        if not fresh:
+            disks = [replace(row, writes=writes.get(row.disk_id),
+                             statistics=self.sessions.view(row.disk_id), io_stale=True)
+                     for row in self._disk_rows]
+        for md in sorted(m_disks if fresh else (), key=lambda x: (not x.is_system, x.id)):
             temp_c = (
                 (md.temperature_milli_k / 1000.0) - 273.15
                 if md.HasField("temperature_milli_k") and md.temperature_milli_k > 0
                 else None
             )
-            d_extra = self._disk_extra.collect(md.id, need_temp_fallback=(temp_c is None))
-            if temp_c is None:
-                temp_c = d_extra.fallback_temp_c
+            d_extra = self._disk_extra.collect(md.id)
             kind_str = (
                 _DISK_KIND_NAMES.get(md.kind, "Unknown") if md.HasField("kind") else "Unknown"
             )
@@ -568,9 +577,14 @@ class TelemetryWorker(QtCore.QObject):
             if md.HasField("smart_interface"):
                 smart_if = "NVMe" if md.smart_interface == disks_pb2.SMARTInterface.NVMe else "ATA"
 
+            rates = not md.HasField("io_sample") or (
+                md.io_sample.valid and md.io_sample.rates_valid
+            )
             disks.append(
                 DiskSnapshot(
                     disk_id=md.id,
+                    statistics=self.sessions.view(md.id),
+                    writes=writes.get(md.id),
                     model=md.model.strip() if md.HasField("model") and md.model.strip() else md.id,
                     kind=kind_str,
                     capacity_bytes=int(md.capacity_bytes) if md.capacity_bytes > 0 else None,
@@ -578,12 +592,14 @@ class TelemetryWorker(QtCore.QObject):
                     is_rotational=d_extra.is_rotational,
                     ejectable=bool(md.ejectable),
                     smart_interface=smart_if,
+                    generation=(md.io_sample.diskseq, md.io_sample.dev,
+                                listing.boot_id, listing.backend_id)
+                    if listing is not None and md.io_sample.diskseq else None,
                     temp_c=temp_c,
-                    extra_temps_c=d_extra.extra_temps_c,
-                    busy_pct=_finite(md.busy_percent),
-                    rx_bytes_ps=int(md.rx_speed_bytes_ps),
-                    tx_bytes_ps=int(md.tx_speed_bytes_ps),
-                    response_time_ms=_finite(md.response_time_ms),
+                    busy_pct=_finite(md.busy_percent) if rates else None,
+                    rx_bytes_ps=int(md.rx_speed_bytes_ps) if rates else None,
+                    tx_bytes_ps=int(md.tx_speed_bytes_ps) if rates else None,
+                    response_time_ms=_finite(md.response_time_ms) if rates else None,
                     serial_number=md.serial_number if md.HasField("serial_number") else None,
                     rotation_rate=int(md.rotation_rate)
                     if md.HasField("rotation_rate") and md.rotation_rate > 0
@@ -601,5 +617,7 @@ class TelemetryWorker(QtCore.QObject):
             magpie_restarts=self._client.restart_count,
             magpie_error=magpie_error,
         )
+        self.latest_writes = writes
+        self._disk_rows = disks
         self.history.push(snap)
         self.snapshot_ready.emit(snap)

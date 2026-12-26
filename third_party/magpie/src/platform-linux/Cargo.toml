@@ -3,6 +3,9 @@ name = "magpie-platform-linux"
 version = "1.2.0"
 edition = "2021"
 
+[features]
+tempmon-storage = []
+
 [dependencies]
 anyhow = "1.0"
 arrayvec = "0.7"

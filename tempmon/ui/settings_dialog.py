@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from tempmon.ui.write_warnings import WriteDialog
 from tempmon.i18n import tr
 from tempmon.qt_compat import QtWidgets
 from tempmon.settings import TempMonSettings
@@ -49,22 +52,28 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cmb_theme.setCurrentIndex(max(0, idx))
         form.addRow(tr("Theme:"), self.cmb_theme)
 
-        self.spin_cpu_crit = QtWidgets.QSpinBox()
+        self.spin_cpu_crit = QtWidgets.QDoubleSpinBox()
+        self.spin_cpu_crit.setDecimals(2)
         self.spin_cpu_crit.setRange(50, 110)
         self.spin_cpu_crit.setSuffix(" °C")
-        self.spin_cpu_crit.setValue(int(settings.cpu_crit_temp))
+        self.spin_cpu_crit.setValue(settings.cpu_crit_temp)
+        self._initial_cpu_crit = self.spin_cpu_crit.value()
         form.addRow(tr("CPU alert threshold:"), self.spin_cpu_crit)
 
-        self.spin_gpu_crit = QtWidgets.QSpinBox()
+        self.spin_gpu_crit = QtWidgets.QDoubleSpinBox()
+        self.spin_gpu_crit.setDecimals(2)
         self.spin_gpu_crit.setRange(50, 115)
         self.spin_gpu_crit.setSuffix(" °C")
-        self.spin_gpu_crit.setValue(int(settings.gpu_crit_temp))
+        self.spin_gpu_crit.setValue(settings.gpu_crit_temp)
+        self._initial_gpu_crit = self.spin_gpu_crit.value()
         form.addRow(tr("GPU alert threshold:"), self.spin_gpu_crit)
 
-        self.spin_ram_crit = QtWidgets.QSpinBox()
+        self.spin_ram_crit = QtWidgets.QDoubleSpinBox()
+        self.spin_ram_crit.setDecimals(2)
         self.spin_ram_crit.setRange(50, 99)
         self.spin_ram_crit.setSuffix(" %")
-        self.spin_ram_crit.setValue(int(settings.ram_crit_pct))
+        self.spin_ram_crit.setValue(settings.ram_crit_pct)
+        self._initial_ram_crit = self.spin_ram_crit.value()
         form.addRow(tr("RAM alert threshold:"), self.spin_ram_crit)
 
         lay.addLayout(form)
@@ -81,7 +90,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_spark.setChecked(settings.show_sparklines)
         self.chk_gpu_procs = QtWidgets.QCheckBox(tr("Show GPU processes in details"))
         self.chk_gpu_procs.setChecked(settings.show_gpu_processes)
-        self.chk_alerts = QtWidgets.QCheckBox(tr("Temperature and memory alerts"))
+        self.chk_alerts = QtWidgets.QCheckBox(tr("Enable system alerts"))
         self.chk_alerts.setChecked(settings.alerts_enabled)
         self.chk_close_tray = QtWidgets.QCheckBox(tr("Minimize to tray on close"))
         self.chk_close_tray.setChecked(settings.close_to_tray)
@@ -101,6 +110,11 @@ class SettingsDialog(QtWidgets.QDialog):
         ):
             lay.addWidget(w)
 
+        self.writes = replace(settings)
+        button = QtWidgets.QPushButton(tr("Drive write warnings"))
+        button.clicked.connect(self.edit_writes)
+        lay.addWidget(button)
+
         btns = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
@@ -110,13 +124,27 @@ class SettingsDialog(QtWidgets.QDialog):
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
 
+    def edit_writes(self):
+        dialog = WriteDialog(self, self.writes)
+        if dialog.exec():
+            self.writes.write_limits = dialog.values
+            self.writes.write_profile = dialog.profile.currentData()
+            self.writes.write_mode = dialog.mode.currentData()
+        dialog.deleteLater()
+
     def apply_to(self, settings: TempMonSettings) -> bool:
+        settings.write_limits = self.writes.write_limits
+        settings.write_profile = self.writes.write_profile
+        settings.write_mode = self.writes.write_mode
         settings.language = self.cmb_language.currentData()
         settings.update_interval_ms = self.spin_interval.value()
         settings.theme_mode = str(self.cmb_theme.currentData())
-        settings.cpu_crit_temp = float(self.spin_cpu_crit.value())
-        settings.gpu_crit_temp = float(self.spin_gpu_crit.value())
-        settings.ram_crit_pct = float(self.spin_ram_crit.value())
+        if self.spin_cpu_crit.value() != self._initial_cpu_crit:
+            settings.cpu_crit_temp = self.spin_cpu_crit.value()
+        if self.spin_gpu_crit.value() != self._initial_gpu_crit:
+            settings.gpu_crit_temp = self.spin_gpu_crit.value()
+        if self.spin_ram_crit.value() != self._initial_ram_crit:
+            settings.ram_crit_pct = self.spin_ram_crit.value()
         settings.show_cpu = self.chk_cpu.isChecked()
         settings.show_gpu = self.chk_gpu.isChecked()
         settings.show_memory = self.chk_mem.isChecked()

@@ -262,7 +262,7 @@ where
         self.cpu.local_cache.lock().clone()
     }
 
-    pub fn disks(&self) -> Vec<types::disks::Disk> {
+    pub fn disks(&self) -> crate::disks::DiskList {
         self.disks.local_cache.lock().clone()
     }
 
@@ -272,8 +272,8 @@ where
             .eject(id, &self.processes.local_cache)
     }
 
-    pub fn smart_data(&self, id: &str) -> Option<DiskSmartData> {
-        self.disks.disk_manager.smart_data(id)
+    pub fn smart_data(&self, id: &str, expected: Option<u64>) -> Option<DiskSmartData> {
+        self.disks.disk_manager.smart_data(id, expected)
     }
 
     pub fn fans(&self) -> Vec<types::fan::Fan> {

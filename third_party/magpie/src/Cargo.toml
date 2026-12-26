@@ -8,6 +8,10 @@ authors = [
 ]
 edition = "2021"
 
+[features]
+default = ["tempmon-storage"]
+tempmon-storage = ["magpie-platform-linux/tempmon-storage"]
+
 [workspace]
 members = [
     "platform",

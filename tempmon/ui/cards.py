@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 from tempmon.i18n import telemetry_label, tr
 from tempmon.models import (
     CpuSnapshot,
-    DiskSmartSnapshot,
     DiskSnapshot,
     GpuSnapshot,
     MemorySnapshot,
@@ -20,6 +20,10 @@ from tempmon.models import (
     fmt_watts,
 )
 from tempmon.qt_compat import QtCore, QtWidgets, Signal
+from tempmon.smart import SmartCache
+from tempmon.ui.smart import summary
+from tempmon.ui.write_warnings import badge, details as write_details
+from tempmon.ui.disk_statistics import StatisticsPanel
 from tempmon.ui.sparkline import SparklineWidget
 from tempmon.ui.theme import PaletteTheme
 
@@ -492,13 +496,22 @@ class MemoryCard(CollapsibleCard):
 
 
 class DisksCard(CollapsibleCard):
+    limits_requested = Signal(object)
+    reset_requested = Signal(object, object)
+
     def __init__(
         self,
         on_smart_request: Callable[[str], None],
+        smart: SmartCache,
         expanded: bool = False,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__("disks", tr("Drives"), expanded=expanded, parent=parent)
+        self._expanded_keys = set()
+        self._barriers = {}
+        self.writes_enabled = False
+        self.offline = False
+        self.smart = smart
         self._on_smart_request = on_smart_request
         self._rows: dict[str, dict[str, object]] = {}
 
@@ -516,6 +529,7 @@ class DisksCard(CollapsibleCard):
         top = QtWidgets.QHBoxLayout()
         lbl_name = QtWidgets.QLabel(disk_id)
         lbl_name.setObjectName("val")
+        lbl_name.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         lbl_name.setWordWrap(True)
         btn_smart = QtWidgets.QPushButton("SMART")
         btn_smart.setFixedHeight(22)
@@ -534,7 +548,17 @@ class DisksCard(CollapsibleCard):
 
         lay.addLayout(top)
         lay.addWidget(bar)
-        lay.addWidget(lbl_stats)
+        line = QtWidgets.QHBoxLayout()
+        toggle = QtWidgets.QPushButton()
+        toggle.setObjectName("linkbtn")
+        toggle.setCheckable(True)
+        toggle.clicked.connect(lambda checked: self._toggle_stats(disk_id, checked))
+        line.addWidget(lbl_stats, 1)
+        line.addWidget(toggle)
+        lay.addLayout(line)
+        warning = QtWidgets.QLabel()
+        warning.setWordWrap(True)
+        lay.addWidget(warning)
         lay.addWidget(lbl_extra)
 
         self.body_layout.addWidget(box)
@@ -542,15 +566,75 @@ class DisksCard(CollapsibleCard):
             "box": box,
             "lbl_name": lbl_name,
             "btn_smart": btn_smart,
+            "toggle": toggle,
             "bar": bar,
             "lbl_stats": lbl_stats,
+            "warning": warning,
             "lbl_extra": lbl_extra,
         }
+
+    def _toggle_stats(self, name, checked):
+        row = self._rows[name]
+        key = row["key"]
+        if checked:
+            self._expanded_keys.add(key)
+        else:
+            self._expanded_keys.discard(key)
+        self._render_stats(name)
+
+    def _render_stats(self, name):
+        row = self._rows[name]
+        key = row["key"]
+        opened = key in self._expanded_keys
+        row["toggle"].setText(("▾ " if opened else "▸ ") + tr("Statistics"))
+        row["toggle"].setChecked(opened)
+        panel = row.get("panel")
+        if not opened:
+            if panel:
+                panel.hide()
+            return
+        if not panel:
+            panel = row["panel"] = StatisticsPanel()
+            row["box"].layout().addWidget(panel)
+            panel.configure.clicked.connect(lambda: self.limits_requested.emit(row["key"]))
+            panel.reset.clicked.connect(lambda: self._confirm_reset(name))
+        stats = row["disk"].statistics
+        pending = bool(stats and stats.epoch < self._barriers.get(key, 0))
+        panel.render(stats, pending, self.offline or row["disk"].io_stale)
+        v = row["disk"].writes if self.writes_enabled else None
+        panel.configure.setText(tr("Drive thresholds"))
+        panel.configure.setVisible(bool(v and not pending))
+        panel.writes.setVisible(bool(v and not pending))
+        if v and not pending:
+            panel.writes.setText(write_details(v, self.offline or row["disk"].io_stale))
+        panel.show()
+
+    def _confirm_reset(self, name):
+        key = self._rows[name]["key"]
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(tr("Statistics"))
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setText(tr("Reset session statistics and write learning for {0}? Kernel counters will be kept.", name))
+        ok = box.addButton(tr("Reset"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(tr("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        confirmed = box.clickedButton() == ok
+        box.deleteLater()
+        if confirmed and self._rows.get(name, {}).get("key") == key:
+            barrier = time.monotonic_ns()
+            self._barriers[key] = barrier
+            self._rows[name]["warning"].hide()
+            self.reset_requested.emit(key, barrier)
+            self._render_stats(name)
 
     def update_data(self, disks: list[DiskSnapshot], theme: PaletteTheme) -> None:
         self.lbl_empty.setText(tr("No drives detected"))
         self.lbl_empty.setVisible(len(disks) == 0)
         present_ids = {d.disk_id for d in disks}
+        keys = {d.statistics.key if d.statistics else d.disk_id for d in disks}
+        self._expanded_keys.intersection_update(keys)
+        self._barriers = {k: v for k, v in self._barriers.items() if k in keys}
 
         for stale in list(self._rows.keys()):
             if stale not in present_ids:
@@ -569,6 +653,25 @@ class DisksCard(CollapsibleCard):
                 row = self._create_disk_row(disk.disk_id)
                 self._rows[disk.disk_id] = row
 
+            row["disk"] = disk
+            row["key"] = disk.statistics.key if disk.statistics else disk.disk_id
+            self._render_stats(disk.disk_id)
+            warning = row["warning"]
+            v = disk.writes if self.writes_enabled else None
+            stale = self.offline or disk.io_stale
+            pending = disk.statistics and disk.statistics.epoch < self._barriers.get(row["key"], 0)
+            label = badge(v, stale) if v and not pending else ""
+            if self.writes_enabled and disk.statistics and not v:
+                label = tr("Insufficient data")
+            warning.setVisible(bool(label))
+            if label:
+                warning.setText(label)
+                color = theme.subtext
+                if v and v.episode and not stale and not v.uncertain:
+                    color = theme.warn_fg if theme.is_dark else "#8d5000"
+                style = f"color: {color};"
+                if warning.styleSheet() != style:
+                    warning.setStyleSheet(style)
             lbl_name = row["lbl_name"]
             btn_smart = row["btn_smart"]
             bar = row["bar"]
@@ -579,7 +682,11 @@ class DisksCard(CollapsibleCard):
             cap = fmt_bytes(disk.capacity_bytes, 0) if disk.capacity_bytes else tr("N/A")
             model = tr("Unknown Disk") if disk.model == "Unknown Disk" else disk.model
             lbl_name.setText(f"{model} ({disk.disk_id} · {telemetry_label(disk.kind)} · {cap}{sys_tag})")  # type: ignore[attr-defined]
-            btn_smart.setVisible(show_details and disk.smart_interface is not None)  # type: ignore[attr-defined]
+            cached = self.smart.last.get(disk.disk_id)
+            btn_smart.setEnabled(disk.disk_id not in self.smart.pending
+                                 and self.smart.current.get(disk.disk_id) is not None
+                                 and (cached is not None or disk.disk_id not in self.smart.uncertain))
+            btn_smart.setVisible(show_details and (cached is not None or disk.smart_interface is not None))  # type: ignore[attr-defined]
 
             busy = disk.busy_pct
             _set_percent(bar, busy)  # type: ignore[attr-defined]
@@ -598,6 +705,8 @@ class DisksCard(CollapsibleCard):
                 )
             )
 
+            if disk.io_stale or self.offline or (disk.statistics and disk.statistics.stale and disk.statistics.session):
+                lbl_stats.setText(lbl_stats.text() + " · " + tr("Stale data"))
             lbl_extra.setVisible(show_details)  # type: ignore[attr-defined]
             if show_details:
                 parts = []
@@ -611,36 +720,6 @@ class DisksCard(CollapsibleCard):
                     parts.append(f"{disk.rotation_rate} RPM")
                 if disk.is_rotational:
                     parts.append(tr("HDD (no forced wake-up)"))
+                if cached:
+                    parts.append(summary(cached, disk.disk_id in self.smart.failed))
                 lbl_extra.setText(" · ".join(parts) if parts else f"SMART: {disk.smart_interface or tr('N/A')}")  # type: ignore[attr-defined]
-
-
-def format_smart_dialog_text(smart: DiskSmartSnapshot) -> str:
-    lines = [
-        tr("Drive: {0} ({1})", smart.disk_id, smart.interface),
-        tr("Last SMART self-test: {0}", telemetry_label(smart.test_result)),
-        tr("Power-on time: {0:.0f} h", smart.powered_on_hours) if smart.powered_on_hours is not None else tr("Power-on time: N/A"),
-    ]
-    if smart.interface == "NVMe":
-        lines.extend(
-            [
-                tr("Percentage used: {0}%", smart.percent_used) if smart.percent_used is not None else tr("Wear: N/A"),
-                tr("Available spare: {0}%", smart.avail_spare) if smart.avail_spare is not None else tr("Available spare: N/A"),
-                tr("Media errors: {0}", smart.media_errors) if smart.media_errors is not None else tr("Media errors: N/A"),
-                tr("Unsafe shutdowns: {0}", smart.unsafe_shutdowns) if smart.unsafe_shutdowns is not None else "",
-                tr("Power cycles: {0}", smart.power_cycles) if smart.power_cycles is not None else "",
-                tr("Total read: {0}", fmt_bytes(smart.total_read_bytes)) if smart.total_read_bytes is not None else "",
-                tr("Total written: {0}", fmt_bytes(smart.total_written_bytes)) if smart.total_written_bytes is not None else "",
-            ]
-        )
-    elif smart.ata_attributes:
-        lines.append(tr("\nKey ATA attributes (ID | Name | Val/Worst/Thresh | Interpreted):"))
-        for aid, name, val, worst, thresh, pretty, unit in smart.ata_attributes[:20]:
-            # UDisks pretty_unit 0 means the interpreted value must be ignored.
-            value = {
-                1: str(pretty),
-                2: f"{pretty}{tr(' ms')}",
-                3: tr("{0} sectors", pretty),
-                4: f"{pretty} mK",
-            }.get(unit, tr("N/A"))
-            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  {value}")
-    return "\n".join(line for line in lines if line != "")

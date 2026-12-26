@@ -6,11 +6,12 @@ import logging
 import os
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from tempmon.nng_ipc import NngError, NngReqSocket
 from tempmon.proto import (
@@ -23,24 +24,9 @@ from tempmon.proto import (
     processes_pb2,
 )
 
+from tempmon.runtime import default_runtime_dir, private_directory
+
 log = logging.getLogger(__name__)
-
-
-def default_runtime_dir() -> Path:
-    candidates = []
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        candidates.append(Path(xdg))
-    candidates.append(Path(f"/run/user/{os.getuid()}"))
-    candidates.append(Path(f"/tmp/tempmon-runtime-{os.getuid()}"))
-    for cand in candidates:
-        try:
-            cand.mkdir(parents=True, exist_ok=True)
-            if os.access(cand, os.W_OK):
-                return cand
-        except OSError:
-            continue
-    return Path("/tmp")
 
 
 def find_magpie_binary(base_dir: Path | None = None) -> Path:
@@ -74,6 +60,17 @@ class MagpieError(RuntimeError):
     """Raised when Magpie IPC or process supervision fails."""
 
 
+class MagpieRefusal(MagpieError):
+    """The peer answered successfully but declined the operation."""
+
+
+class DiskBatch(list):
+    """Keep the original iterable API and its atomic enumeration metadata."""
+    def __init__(self, listing):
+        super().__init__(listing.disks)
+        self.listing = listing
+
+
 class MagpieClient:
     """Manages a private Magpie child process and communicates via NNG + Protobuf."""
 
@@ -83,6 +80,7 @@ class MagpieClient:
         runtime_dir: Path | None = None,
         minimal_warmup: bool = True,
         recv_timeout_ms: int = 2500,
+        interrupted: Callable[[], bool] = lambda: False,
     ) -> None:
         self.magpie_bin = magpie_bin or find_magpie_binary()
         self.runtime_dir = runtime_dir or default_runtime_dir()
@@ -94,7 +92,8 @@ class MagpieClient:
         self._sock: NngReqSocket | None = None
         self._socket_path: Path | None = None
         self._socket_url: str | None = None
-        self._stopping = False
+        self._cancelled = threading.Event()
+        self._interrupted = interrupted
         self._restart_count = 0
 
     @property
@@ -117,23 +116,39 @@ class MagpieClient:
 
     def start(self, timeout_s: float = 6.0) -> None:
         with self._lock:
-            self._stopping = False
+            self._cancelled.clear()
             self._start_locked(timeout_s=timeout_s)
 
     def _cleanup_socket_file(self) -> None:
         if self._socket_path is not None:
             try:
-                self._socket_path.unlink(missing_ok=True)
+                with private_directory(self.runtime_dir) as fd:
+                    name = self._socket_path.name
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid():
+                        os.unlink(name, dir_fd=fd)
             except OSError:
                 pass
 
     def _start_locked(self, timeout_s: float = 6.0) -> None:
         self._stop_locked()
-        self.runtime_dir.mkdir(parents=True, exist_ok=True)
+        if self._stopping():
+            raise MagpieError("Magpie startup cancelled")
+        try:
+            self._launch_locked(timeout_s)
+        except OSError as exc:
+            self._stop_locked()
+            raise MagpieError(f"Magpie startup failed: {exc}") from exc
+        except Exception:
+            self._stop_locked()
+            raise
+
+    def _launch_locked(self, timeout_s: float) -> None:
+        with private_directory(self.runtime_dir):
+            pass
 
         token = f"{os.getpid()}-{secrets.token_hex(4)}"
         self._socket_path = self.runtime_dir / f"tempmon-magpie-{token}.ipc"
-        self._cleanup_socket_file()
         self._socket_url = f"ipc://{self._socket_path}"
 
         cmd = [str(self.magpie_bin), "--addr", self._socket_url]
@@ -153,28 +168,26 @@ class MagpieClient:
                     break
 
         log.info("Starting Magpie: %s", " ".join(cmd))
-        self._proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            env=env,
-        )
+        try:
+            self._proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                # Keep exit status and IPC diagnostics without an undrained pipe.
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env=env,
+            )
+        except OSError as exc:
+            raise MagpieError(f"Cannot launch Magpie: {exc}") from exc
 
         # Wait for socket bind and dial
         deadline = time.monotonic() + timeout_s
         last_err: Exception | None = None
         while time.monotonic() < deadline:
+            if self._stopping():
+                raise MagpieError("Magpie startup cancelled")
             if self._proc.poll() is not None:
-                stderr_txt = ""
-                if self._proc.stderr is not None:
-                    try:
-                        stderr_txt = self._proc.stderr.read().decode("utf-8", errors="replace").strip()
-                    except Exception:
-                        pass
-                raise MagpieError(
-                    f"Magpie exited during startup (rc={self._proc.returncode}): {stderr_txt}"
-                )
+                raise MagpieError(f"Magpie exited during startup (rc={self._proc.returncode})")
             sock = None
             try:
                 sock = NngReqSocket(recv_timeout_ms=self.recv_timeout_ms, send_timeout_ms=1500)
@@ -186,14 +199,19 @@ class MagpieClient:
             finally:
                 if sock is not None and self._sock is not sock:
                     sock.close()
-            time.sleep(0.05)
+            self._cancelled.wait(0.05)
 
-        self._stop_locked()
         raise MagpieError(f"Timed out connecting to Magpie at {self._socket_url}: {last_err}")
 
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def _stopping(self) -> bool:
+        return self._cancelled.is_set() or self._interrupted()
+
     def stop(self) -> None:
+        self.cancel()
         with self._lock:
-            self._stopping = True
             self._stop_locked()
 
     def _stop_locked(self) -> None:
@@ -220,16 +238,13 @@ class MagpieClient:
                         pass
                 except Exception:
                     pass
-            if proc.stderr is not None:
-                try:
-                    proc.stderr.close()
-                except Exception:
-                    pass
 
         self._cleanup_socket_file()
+        self._socket_path = None
+        self._socket_url = None
 
     def _ensure_connected_locked(self) -> NngReqSocket:
-        if self._stopping:
+        if self._stopping():
             raise MagpieError("MagpieClient is stopped")
         if self._proc is None or self._proc.poll() is not None or self._sock is None:
             if self._proc is not None and self._proc.poll() is not None:
@@ -244,6 +259,9 @@ class MagpieClient:
 
     def _send_request(self, req: ipc_pb2.Request) -> ipc_pb2.Response:
         payload = req.SerializeToString()
+        # NNG counts the four-byte REQ0 request ID against the 4096-byte receive limit.
+        if len(payload) + 4 > 4096:
+            raise MagpieRefusal("Request exceeds telemetry limit")
         with self._lock:
             last_err: Exception | None = None
             for attempt in range(2):
@@ -252,16 +270,20 @@ class MagpieClient:
                     raw = sock.request(payload)
                     resp = ipc_pb2.Response()
                     resp.ParseFromString(raw)
+                    if not resp.IsInitialized() or not resp.WhichOneof("body"):
+                        raise MagpieError("Incomplete Magpie response")
                     if resp.WhichOneof("body") == "error":
-                        raise MagpieError(f"Magpie returned IPC error: {resp.error.message}")
+                        raise MagpieRefusal(f"Magpie returned IPC error: {resp.error.message}")
                     return resp
-                except (NngError, Exception) as exc:
+                except MagpieRefusal:
+                    raise
+                except Exception as exc:
                     last_err = exc
                     log.warning("Magpie request attempt %d failed: %s", attempt + 1, exc)
-                    if self._stopping:
+                    self._stop_locked()
+                    if attempt or self._stopping():
                         break
                     self._restart_count += 1
-                    self._start_locked()
             raise MagpieError(f"Magpie IPC failed after retry: {last_err}")
 
     def get_cpu(self) -> cpu_pb2.Cpu:
@@ -317,11 +339,13 @@ class MagpieClient:
         which = resp.disks.WhichOneof("response")
         if which != "disks":
             raise MagpieError(f"Disks error response: {which}")
-        return list(resp.disks.disks.disks)
+        return DiskBatch(resp.disks.disks)
 
-    def get_disk_smart(self, disk_id: str) -> disks_pb2.SmartData | None:
+    def get_disk_smart(self, disk_id: str, diskseq: int | None = None) -> disks_pb2.SmartData | None:
         req = ipc_pb2.Request()
         req.get_disks.smart.id = disk_id
+        if diskseq is not None:
+            req.get_disks.smart.diskseq = diskseq
         resp = self._send_request(req)
         if resp.WhichOneof("body") != "disks":
             raise MagpieError(f"Unexpected response body: {resp.WhichOneof('body')}")
@@ -329,7 +353,10 @@ class MagpieClient:
         if which != "smart":
             return None
         if resp.disks.smart.HasField("smart"):
-            return resp.disks.smart.smart
+            data = resp.disks.smart.smart
+            if diskseq is not None and data.HasField("diskseq") and data.diskseq != diskseq:
+                return None
+            return data
         return None
 
     def get_fans(self) -> list[fan_pb2.Fan]:

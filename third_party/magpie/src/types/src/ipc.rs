@@ -93,7 +93,10 @@ pub fn req_eject_disk(id: String) -> Request {
 pub fn req_get_smart_data(id: String) -> Request {
     Request {
         body: Some(Body::GetDisks(DisksRequest {
-            request: Some(disks_request::Request::Smart(disks::SmartRequest { id })),
+            request: Some(disks_request::Request::Smart(disks::SmartRequest {
+                id,
+                diskseq: None,
+            })),
         })),
     }
 }

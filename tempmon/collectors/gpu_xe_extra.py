@@ -12,6 +12,7 @@ import math
 import os
 import struct
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -156,7 +157,8 @@ class _XeDeviceTracker:
         self._prev_gt0_idle_ms: float | None = None
 
         self._fdinfo_paths: list[tuple[int, str]] = []
-        self._last_fd_scan: float = 0.0
+        self._last_fd_scan: float | None = None
+        self._last_hwmon_search = time.monotonic()
         self._prev_fd_clients: dict[str, dict[str, int]] = {}
         self._prev_fd_totals: dict[str, int] = {}
         self._prev_pid_clients: dict[tuple[int, str], dict[str, int]] = {}
@@ -260,7 +262,7 @@ class _XeDeviceTracker:
             os.close(fd)
         return None, None
 
-    def _scan_fdinfo_paths(self) -> list[tuple[int, str]]:
+    def _scan_fdinfo_paths(self) -> list[tuple[int, str]] | None:
         uid = os.getuid()
         found: list[tuple[int, str]] = []
         try:
@@ -282,13 +284,15 @@ class _XeDeviceTracker:
                 except OSError:
                     pass
         except OSError:
-            pass
+            return None
         return found
 
     def _sample_fdinfo_engines(self) -> tuple[dict[str, float], dict[int, dict[str, float]]]:
         now = time.monotonic()
-        if not self._fdinfo_paths or (now - self._last_fd_scan) >= 5.0:
-            self._fdinfo_paths = self._scan_fdinfo_paths()
+        if self._last_fd_scan is None or now - self._last_fd_scan >= 5.0:
+            paths = self._scan_fdinfo_paths()
+            if paths is not None:
+                self._fdinfo_paths = paths
             self._last_fd_scan = now
 
         clients: dict[str, dict[str, int]] = {}
@@ -393,7 +397,16 @@ class _XeDeviceTracker:
                 active.append(f.name.removeprefix("reason_"))
         return True, active
 
-    def collect(self, include_details: bool = True, need_gtt: bool = True) -> GpuExtraData:
+    def reset_fdinfo_baseline(self) -> None:
+        self._prev_fd_clients.clear()
+        self._prev_fd_totals.clear()
+        self._prev_pid_clients.clear()
+
+    def collect(
+        self, include_details: bool = True, need_gtt: bool | None = None, *,
+        need_clock: bool = False, need_load: bool = False,
+        need_rpm: bool = True, need_pwm: bool = True,
+    ) -> GpuExtraData:
         data = GpuExtraData(driver=self.driver)
         now = time.monotonic()
         raw_dt = now - (self._prev_ts or now)
@@ -407,6 +420,11 @@ class _XeDeviceTracker:
                 data.max_pcie_gen = _pcie_speed_to_gen(_read_text(self.upstream_pci_dir / "max_link_speed"))
                 data.max_pcie_lanes = _read_int(self.upstream_pci_dir / "max_link_width")
             return data
+
+        # A driver can publish hwmon after the PCI device first appears.
+        if self.hwmon_dir is None and now - self._last_hwmon_search >= 5.0:
+            self.hwmon_dir = self._find_hwmon(self.pci_dir)
+            self._last_hwmon_search = now
 
         # Hardware monitor sensors (xe hwmon)
         if self.hwmon_dir:
@@ -448,8 +466,9 @@ class _XeDeviceTracker:
                         data.voltage_v = val
                         break
 
-                data.fan_rpm = _read_float(self.hwmon_dir / "fan1_input")
-                pwm_raw = _read_float(self.hwmon_dir / "pwm1")
+                if need_rpm:
+                    data.fan_rpm = _read_float(self.hwmon_dir / "fan1_input")
+                pwm_raw = _read_float(self.hwmon_dir / "pwm1") if need_pwm else None
                 if pwm_raw is not None:
                     data.fan_pwm_pct = max(0.0, min(100.0, pwm_raw * 100.0 / 255.0))
 
@@ -466,10 +485,11 @@ class _XeDeviceTracker:
                     gt0_active = max(0.0, min(100.0, 100.0 * (1.0 - d_idle_s / dt)))
                 self._prev_gt0_idle_ms = gt_idle
 
-                if include_details:
+                if include_details or need_clock:
                     act0 = _read_float(gt0 / "freq0" / "act_freq")
                     cur0 = _read_float(gt0 / "freq0" / "cur_freq")
                     data.gt0_clock_mhz = act0 if (act0 is not None and act0 > 0) else cur0
+                if include_details:
                     data.gt0_max_mhz = _read_float(gt0 / "freq0" / "rp0_freq") or _read_float(gt0 / "freq0" / "max_freq")
                     data.gt0_idle_state = _read_text(gt0 / "gtidle" / "idle_status")
 
@@ -487,14 +507,16 @@ class _XeDeviceTracker:
                 reasons = [*(f"GT0:{x}" for x in r0), *(f"GT1:{x}" for x in r1)]
                 data.throttle_reasons = ", ".join(reasons) if reasons else "None"
 
-        if include_details:
-            if need_gtt:
-                data.gtt_total_bytes, data.gtt_used_bytes = self._query_gtt_memory()
+        if need_gtt is None:
+            need_gtt = include_details
+        if need_gtt:
+            data.gtt_total_bytes, data.gtt_used_bytes = self._query_gtt_memory()
 
-            if self.upstream_pci_dir:
-                data.max_pcie_gen = _pcie_speed_to_gen(_read_text(self.upstream_pci_dir / "max_link_speed"))
-                data.max_pcie_lanes = _read_int(self.upstream_pci_dir / "max_link_width")
+        if include_details and self.upstream_pci_dir:
+            data.max_pcie_gen = _pcie_speed_to_gen(_read_text(self.upstream_pci_dir / "max_link_speed"))
+            data.max_pcie_lanes = _read_int(self.upstream_pci_dir / "max_link_width")
 
+        if include_details or need_load:
             eng_pct, proc_eng = self._sample_fdinfo_engines()
             if eng_pct:
                 data.render_pct = eng_pct.get("rcs")
@@ -509,6 +531,8 @@ class _XeDeviceTracker:
                 data.utilization_pct = gt0_active
             data.proc_engines = proc_eng
         else:
+            # Never compute a delta across a pause. GT0 covers the first sample.
+            self.reset_fdinfo_baseline()
             data.utilization_pct = gt0_active
 
         return data
@@ -520,11 +544,21 @@ class GpuExtraCollector:
     def __init__(self) -> None:
         self._trackers: dict[str, _XeDeviceTracker] = {}
 
+    def reset_missing_baselines(self, gpu_ids: Collection[str]) -> None:
+        for gid, tracker in self._trackers.items():
+            if gid not in gpu_ids:
+                tracker.reset_fdinfo_baseline()
+
     def collect(
         self,
         gpu_id: str,
         include_details: bool = True,
-        need_gtt: bool = True,
+        need_gtt: bool | None = None,
+        *,
+        need_clock: bool = False,
+        need_load: bool = False,
+        need_rpm: bool = True,
+        need_pwm: bool = True,
     ) -> GpuExtraData:
         tracker = self._trackers.get(gpu_id)
         if tracker is None:
@@ -533,4 +567,7 @@ class GpuExtraCollector:
                 return GpuExtraData()
             tracker = _XeDeviceTracker(gpu_id, pci_dir)
             self._trackers[gpu_id] = tracker
-        return tracker.collect(include_details=include_details, need_gtt=need_gtt)
+        return tracker.collect(
+            include_details=include_details, need_gtt=need_gtt,
+            need_clock=need_clock, need_load=need_load, need_rpm=need_rpm, need_pwm=need_pwm,
+        )

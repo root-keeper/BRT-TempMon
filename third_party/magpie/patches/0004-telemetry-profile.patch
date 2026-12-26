@@ -1,0 +1,176 @@
+diff --git a/src/main.rs b/src/main.rs
+index 37d5995..7b4e3ea 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -94,10 +94,46 @@ fn os_signals_listen(flag: Arc<AtomicBool>) {
+     }
+ }
+
++const REQUEST_LIMIT: usize = 4096;
++
++// Prost supplies the first enum variant for a missing proto2 required field.
++// Decode presence separately so an empty memory request cannot become a read.
++#[derive(prost::Message)]
++struct MemoryPresence {
++    #[prost(message, optional, tag = "8")]
++    memory: Option<MemoryKind>,
++}
++
++#[derive(prost::Message)]
++struct MemoryKind {
++    #[prost(int32, optional, tag = "1")]
++    kind: Option<i32>,
++}
++
++fn telemetry(body: &RequestBody, data: &[u8]) -> bool {
++    use magpie_platform::disks::DisksRequestKind;
++    use magpie_platform::processes::ProcessesRequestKind;
++    match body {
++        RequestBody::GetCpu(_) | RequestBody::GetFans(_) | RequestBody::GetGpus(_) => true,
++        RequestBody::GetMemory(req) => matches!(req.kind, 1 | 2)
++            && MemoryPresence::decode(data).ok().and_then(|r| r.memory)
++                .and_then(|m| m.kind) == Some(req.kind),
++        RequestBody::GetDisks(req) => match &req.request {
++            Some(DisksRequestKind::Disks(_)) => true,
++            Some(DisksRequestKind::Smart(item)) => !item.id.is_empty() && item.id.len() <= 255,
++            _ => false,
++        },
++        RequestBody::GetProcesses(req) => {
++            matches!(req.request, Some(ProcessesRequestKind::ProcessMap(_)))
++        }
++        _ => false,
++    }
++}
++
+ fn handle_request(request_data: &[u8], socket: nng::nng_socket) {
+     let response = match Request::decode(request_data) {
+         Ok(req) => {
+-            if let Some(body) = req.body {
++            if let Some(body) = req.body.filter(|body| telemetry(body, request_data)) {
+                 match body {
+                     RequestBody::GetAbout(_) => about::handle_request(),
+                     RequestBody::GetApps(_) => apps::handle_request(),
+@@ -114,11 +150,10 @@ fn handle_request(request_data: &[u8], socket: nng::nng_socket) {
+                     RequestBody::GetScript(req) => setup_script::handle_request(req.request),
+                 }
+             } else {
+-                log::error!("Empty request");
+
+                 let response = Response {
+                     body: Some(ResponseBody::Error(ResponseError {
+-                        message: "Empty request".to_string(),
++                        message: "Unsupported request".to_string(),
+                     })),
+                 };
+
+@@ -196,6 +231,14 @@ fn bind(socket_addr: &str) -> magpie_platform::Result<nng::nng_socket> {
+         }
+     }
+
++    let limit = unsafe {
++        nng::nng_setopt_size(socket, nng::NNG_OPT_RECVMAXSZ.as_ptr().cast(), REQUEST_LIMIT)
++    };
++    let timeout = unsafe { nng::nng_setopt_ms(socket, nng::NNG_OPT_SENDTIMEO.as_ptr().cast(), 1500) };
++    if limit != nng::NNG_OK || timeout != nng::NNG_OK {
++        unsafe { nng::nng_close(socket) };
++        return Err(magpie_platform::Error::msg("Cannot configure IPC limits"));
++    }
+     let res = unsafe { nng::nng_setopt_ms(socket, nng::NNG_OPT_RECVTIMEO.as_ptr() as _, 100) };
+     match res {
+         nng::NNG_OK => {}
+@@ -343,15 +386,15 @@ fn serve(socket: nng::nng_socket, stop_requested: Arc<AtomicBool>) -> magpie_pla
+             }
+         }
+
+-        if message_len == 0 || message_buffer.is_null() {
+-            log::error!("Failed to read message: Empty message");
+-            continue;
+-        }
+-
+-        let request =
+-            unsafe { core::slice::from_raw_parts(message_buffer as *const u8, message_len) };
++        let request = if message_len == 0 || message_buffer.is_null() || message_len > REQUEST_LIMIT {
++            &[]
++        } else {
++            unsafe { core::slice::from_raw_parts(message_buffer as *const u8, message_len) }
++        };
+         handle_request(request, socket);
+-        unsafe { nng::nng_free(message_buffer, message_len) };
++        if !message_buffer.is_null() {
++            unsafe { nng::nng_free(message_buffer, message_len) };
++        }
+     }
+
+     Ok(())
+@@ -423,7 +466,7 @@ fn main() -> magpie_platform::Result<()> {
+         let now = std::time::Instant::now();
+         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+
+-        let minimal_warmup = args.minimal_warmup;
++        let minimal_warmup = args.minimal_warmup || cfg!(feature = "tempmon-storage");
+         std::thread::spawn(move || {
+             let data_cache = data_cache();
+
+@@ -463,3 +506,23 @@ fn main() -> magpie_platform::Result<()> {
+     let stop_requested = Arc::new(AtomicBool::new(false));
+     serve(socket, stop_requested)
+ }
++
++#[test]
++fn profile_wire_tags() {
++    fn allowed(data: &[u8]) -> bool {
++        Request::decode(data).unwrap().body.as_ref().is_some_and(|body| telemetry(body, data))
++    }
++    for tag in 1..=13 {
++        assert_eq!(allowed(&[(tag << 3) | 2, 0]), matches!(tag, 4 | 6 | 7));
++    }
++    for tag in 1..=9 {
++        assert_eq!(allowed(&[82, 2, (tag << 3) | 2, 0]), tag == 1);
++    }
++    assert!(allowed(&[42, 2, 10, 0]));
++    assert!(!allowed(&[42, 2, 18, 0]));
++    assert!(allowed(&[42, 5, 26, 3, 10, 1, b'a']));
++    assert!(!allowed(&[42, 2, 26, 0]));
++    for kind in 1..=3 {
++        assert_eq!(allowed(&[66, 2, 8, kind]), kind <= 2);
++    }
++}
+diff --git a/src/nng.rs b/src/nng.rs
+index e7e7f68..6053ffa 100644
+--- a/src/nng.rs
++++ b/src/nng.rs
+@@ -126,6 +126,7 @@ mod ownership {
+     struct Trace {
+         live: HashMap<usize, usize>,
+         sent: usize,
++        last: Vec<u8>,
+         freed: usize,
+         result: i32,
+     }
+@@ -149,6 +150,7 @@ mod ownership {
+     pub unsafe fn nng_send(_: nng_socket, ptr: *mut c_void, len: usize, flags: i32) -> i32 {
+         let result = TRACE.with_borrow_mut(|t| {
+             assert_eq!(t.live[&(ptr as usize)], len);
++            t.last = std::slice::from_raw_parts(ptr.cast(), len).to_vec();
+             t.sent += 1;
+             t.result
+         });
+@@ -170,4 +172,18 @@ mod ownership {
+             });
+         }
+     }
++
++    #[test]
++    fn rejects_non_telemetry() {
++        use magpie_platform::ipc::{Response, ResponseBody};
++        use prost::Message;
++        for request in [&[0x52, 0][..], &[0x2a, 0], &[0xff], &[]] {
++            crate::handle_request(request, nng_socket { id: 0 });
++            TRACE.with_borrow(|t| {
++                let response = Response::decode(t.last.as_slice()).unwrap();
++                assert!(matches!(response.body, Some(ResponseBody::Error(_))));
++                assert!(t.live.is_empty());
++            });
++        }
++    }
+ }

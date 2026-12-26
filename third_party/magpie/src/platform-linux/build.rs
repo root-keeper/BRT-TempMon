@@ -18,7 +18,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 use std::collections::HashMap;
-use std::io::Read;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -37,61 +36,6 @@ fn find_program(name: &str) -> Option<String> {
     }
 
     None
-}
-
-fn download_file(
-    url: &str,
-    path: &str,
-    checksum: Option<&str>,
-) -> Result<String, Box<dyn std::error::Error>> {
-    use std::io::Write;
-
-    std::fs::create_dir_all(path)?;
-
-    let file_name = url.split('/').next_back().unwrap();
-    let output_path = format!("{}/{}", path, file_name);
-
-    if let Ok(content) = std::fs::read(&output_path) {
-        let mut sha256 = cargo_util::Sha256::new();
-        sha256.update(&content);
-        if checksum.is_none_or(|c| sha256.finish_hex() == c) {
-            return Ok(output_path);
-        }
-    }
-
-    let mut response = ureq::get(url).call()?;
-
-    if response.status() != 200 {
-        return Err(format!(
-            "Failed to download {}. HTTP status code {}",
-            url,
-            response.status(),
-        )
-        .into());
-    }
-
-    let mut content = Vec::new();
-    response.body_mut().as_reader().read_to_end(&mut content)?;
-
-    let mut sha256 = cargo_util::Sha256::new();
-    sha256.update(&content);
-
-    if let Some(expected_checksum) = checksum {
-        let actual_checksum = sha256.finish_hex();
-        if actual_checksum != expected_checksum {
-            return Err(format!(
-                "Checksum validation failed! Expected: {} Actual: {}",
-                expected_checksum, actual_checksum,
-            )
-            .into());
-        }
-    }
-
-    let mut file = std::fs::File::create(&output_path)?;
-    file.write_all(content.as_slice())?;
-    file.flush()?;
-
-    Ok(output_path)
 }
 
 fn patch_program() -> &'static str {
@@ -164,21 +108,19 @@ fn prepare_third_party_sources(
                 result.insert(std::mem::take(&mut package.name), extracted_path.clone());
 
                 let fingerprint = patches_fingerprint(&dir.path(), &manifest, &package.patches)?;
-                if extracted_path.exists() {
-                    match std::fs::read_to_string(extracted_path.join(PATCHES_STAMP)) {
-                        Ok(stamp) if stamp == fingerprint => break,
-                        Ok(_) => {}
-                        // Sources prepared outside of this script, e.g. by the Flatpak manifest
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                        Err(e) => return Err(e.into()),
-                    }
+                // Recreate native sources on every build script invocation. A stamp
+                // alone cannot establish that the extracted files are unchanged.
+                println!("cargo:rerun-if-env-changed=NVTOP_ARCHIVE");
+                let path = std::env::var_os("NVTOP_ARCHIVE")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| third_party_path.join("../../../../../inputs/nvtop.tar.gz"));
+                println!("cargo:rerun-if-changed={}", path.display());
+                let content = std::fs::read(&path)?;
+                let mut sha256 = cargo_util::Sha256::new();
+                sha256.update(&content);
+                if sha256.finish_hex() != package.source_hash {
+                    return Err("Invalid nvtop archive checksum".into());
                 }
-
-                let output_path = download_file(
-                    &package.source_url,
-                    &format!("{}", out_dir.display()),
-                    Some(&package.source_hash),
-                )?;
 
                 let staging_dir = out_dir.join(format!("{}.staging", package.directory));
                 if staging_dir.exists() {
@@ -186,15 +128,14 @@ fn prepare_third_party_sources(
                 }
                 std::fs::create_dir_all(&staging_dir)?;
 
-                let mut archive = std::fs::File::open(&output_path)?;
-                let tar = flate2::read::GzDecoder::new(&mut archive);
+                let tar = flate2::read::GzDecoder::new(content.as_slice());
                 let mut archive = tar::Archive::new(tar);
                 archive.unpack(&staging_dir)?;
 
                 let staged_path = staging_dir.join(&package.directory);
                 for patch in package.patches.iter().map(|p| p.as_str()) {
                     let mut cmd = std::process::Command::new(patch_program());
-                    cmd.args(["-p1", "-i", &format!("{}/{}", dir.path().display(), patch)]);
+                    cmd.args(["--batch", "--forward", "--fuzz=0", "-p1", "-i", &format!("{}/{}", dir.path().display(), patch)]);
                     cmd.current_dir(&staged_path);
                     cmd.stdout(std::process::Stdio::inherit())
                         .stderr(std::process::Stdio::inherit());

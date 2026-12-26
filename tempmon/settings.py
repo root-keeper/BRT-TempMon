@@ -4,8 +4,35 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from tempmon.write_detector import Limits, PROFILES
+
+
+MAX_BYTES = 1024 * 1024
+BOUNDS = {
+    "cpu_crit_temp": (50, 110), "gpu_crit_temp": (50, 115), "ram_crit_pct": (50, 99),
+    "alert_cooldown_s": (0, sys.float_info.max),
+    "update_interval_ms": (500, 10000), "slow_interval_ms": (2000, 60000),
+    "history_length": (20, 300),
+}
+
+
+def valid_number(key, value):
+    low, high = BOUNDS[key]
+    return (type(value) in (int, float) and low <= value <= high
+            and (key not in ("update_interval_ms", "slow_interval_ms", "history_length")
+                 or type(value) is int))
+
+
+def resolve_limits(parent: Limits, overrides: dict) -> Limits:
+    values = asdict(parent)
+    if overrides.keys() - values.keys():
+        raise ValueError("Unknown write setting")
+    return Limits(**(values | overrides))
 
 
 def config_file_path() -> Path:
@@ -41,6 +68,12 @@ class TempMonSettings:
     )
 
     language: str = "system"
+    write_mode: str = "off"
+    write_profile: str = "normal"
+    write_limits: dict[str, float] = field(default_factory=dict)
+
+    def effective_limits(self):
+        return resolve_limits(PROFILES[self.write_profile], self.write_limits)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "TempMonSettings":
@@ -48,10 +81,16 @@ class TempMonSettings:
         if not target.is_file():
             return cls()
         try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
+            with target.open("rb") as stream:
+                content = stream.read(MAX_BYTES + 1)
+            if len(content) > MAX_BYTES:
+                return cls()
+            raw = json.loads(content.decode("utf-8"))
         except Exception:
             return cls()
 
+        if not isinstance(raw, dict):
+            return cls()
         defaults = cls()
         data = asdict(defaults)
         for key, val in raw.items():
@@ -63,24 +102,47 @@ class TempMonSettings:
                     if isinstance(sv, bool):
                         merged[str(sk)] = sv
                 data[key] = merged
-            elif isinstance(val, type(data[key])):
+            elif key in BOUNDS:
+                if valid_number(key, val):
+                    data[key] = float(val) if isinstance(data[key], float) else val
+            elif type(val) is type(data[key]):
                 data[key] = val
-            elif isinstance(data[key], float) and isinstance(val, int):
-                data[key] = float(val)
 
-        # Clamp bounds safely
-        data["update_interval_ms"] = max(500, min(10000, int(data["update_interval_ms"])))
-        data["slow_interval_ms"] = max(2000, min(60000, int(data["slow_interval_ms"])))
-        data["history_length"] = max(20, min(300, int(data["history_length"])))
         if data["theme_mode"] not in ("auto", "dark", "light"):
             data["theme_mode"] = "auto"
         if data["language"] not in ("system", "en", "ru"):
             data["language"] = "system"
+        if data["write_mode"] not in ("off", "card", "alerts"):
+            data["write_mode"] = "off"
+        if data["write_profile"] not in PROFILES:
+            data["write_profile"] = "normal"
+        try:
+            resolve_limits(PROFILES[data["write_profile"]], data["write_limits"])
+        except ValueError:
+            data["write_limits"] = {}
         return cls(**data)
 
     def save(self, path: Path | None = None) -> None:
         target = path or config_file_path()
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(target)
+        for key in BOUNDS:
+            if not valid_number(key, getattr(self, key)):
+                raise ValueError(f"Invalid setting: {key}")
+        self.effective_limits()
+        data = asdict(self)
+        # Ordinary section toggles should not add detector defaults to older files.
+        if self.write_mode == "off" and self.write_profile == "normal" and not self.write_limits:
+            for field_name in ("write_mode", "write_profile", "write_limits"):
+                del data[field_name]
+        payload = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False).encode()
+        if len(payload) > MAX_BYTES:
+            raise ValueError("Settings exceed size limit")
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".config-")
+        try:
+            with os.fdopen(fd, "wb", buffering=0):
+                if os.write(fd, payload) != len(payload):
+                    raise OSError("Short settings write")
+                os.fsync(fd)
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)

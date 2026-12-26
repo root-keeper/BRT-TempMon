@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tempmon.i18n import tr
-from tempmon.models import SystemSnapshot, fmt_bytes, fmt_freq_mhz, fmt_pct, fmt_temp, fmt_watts
+from tempmon.models import GpuSnapshot, SystemSnapshot, fmt_bytes, fmt_freq_mhz, fmt_pct, fmt_temp, fmt_watts
 from tempmon.qt_compat import QtCore, QtGui
 
 
@@ -33,6 +33,7 @@ def make_tray_icon(
     gpu_temp: float | None,
     ram_pct: float | None,
     scale: float = 2.0,
+    offline: bool = False,
 ) -> QtGui.QIcon:
     logical = 64
     px_size = int(logical * scale)
@@ -47,6 +48,14 @@ def make_tray_icon(
     p.setPen(QtCore.Qt.PenStyle.NoPen)
     p.setBrush(QtGui.QColor(15, 15, 22, 210))
     p.drawRoundedRect(QtCore.QRectF(0, 0, logical, logical), 12, 12)
+
+    if offline:
+        # Keep the warning legible at panel size, even without the tooltip.
+        p.setBrush(QtGui.QColor(255, 190, 60))
+        p.drawRoundedRect(QtCore.QRectF(26, 8, 12, 31), 5, 5)
+        p.drawEllipse(QtCore.QRectF(26, 45, 12, 12))
+        p.end()
+        return QtGui.QIcon(pix)
 
     circles = [
         (16.0, 18.0, gradient_color(cpu_temp, 40.0, 80.0), "C"),
@@ -76,7 +85,23 @@ def make_tray_icon(
     return QtGui.QIcon(pix)
 
 
-def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
+def tray_gpu(snap: SystemSnapshot) -> GpuSnapshot | None:
+    # Keep other metrics when no sensor reports a temperature. Break ties by ID.
+    return max(
+        snap.gpus,
+        key=lambda g: (g.temp_c if g.temp_c is not None else -float("inf"), g.gpu_id),
+        default=None,
+    )
+
+
+def gpu_label(gpu: GpuSnapshot) -> str:
+    name = gpu.name.strip()
+    if name in ("", "Unknown GPU", f"GPU {gpu.gpu_id}"):
+        return gpu.gpu_id
+    return f"{name} ({gpu.gpu_id})"
+
+
+def format_tray_lines(snap: SystemSnapshot, gpu: GpuSnapshot | None = None) -> tuple[str, str, str, str]:
     cpu = snap.cpu
     cpu_line = " | ".join(
         [
@@ -87,8 +112,8 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
         ]
     )
 
-    if snap.gpus:
-        g = snap.gpus[0]
+    g = gpu if gpu is not None else tray_gpu(snap)
+    if g is not None:
         vram_part = (
             f"VRAM {fmt_bytes(g.vram_used_bytes, 1)}/{fmt_bytes(g.vram_total_bytes, 1)}"
             if g.vram_total_bytes
@@ -96,7 +121,7 @@ def format_tray_lines(snap: SystemSnapshot) -> tuple[str, str, str, str]:
         )
         gpu_line = " | ".join(
             [
-                fmt_temp(g.temp_c),
+                f"{gpu_label(g)}: {fmt_temp(g.temp_c)}",
                 fmt_pct(g.utilization_pct),
                 vram_part,
                 fmt_watts(g.power_card_w),

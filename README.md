@@ -1,6 +1,6 @@
 # BRT™ TempMon
 
-**Linux 2.0.1** · **Windows 2.0.0 (experimental)** · **Author:** ByReT (FqU) · **Repository:** <https://github.com/root-keeper/BRT-TempMon>
+**Linux 2.1.0** · **Windows 2.0.0 (experimental)** · **Author:** ByReT (FqU) · **Repository:** <https://github.com/root-keeper/BRT-TempMon>
 
 BRT™ TempMon is a lightweight system and hardware monitor with a compact Qt6
 interface and system-tray integration. The primary implementation targets modern
@@ -10,11 +10,90 @@ experimental Windows implementation is preserved alongside it.
 The application runs unprivileged, keeps telemetry processing local, and displays
 unavailable readings as `N/A` in English or `н/д` in Russian.
 
-## What's new in Linux 2.0.1
+[Install on Debian 13 or 14](#install-or-upgrade-on-debian-amd64) · [Corresponding source](#corresponding-source-for-linux-210) · [Описание и установка на русском](docs/RELEASE_NOTES_2.1.0_RU.md)
 
-Switch languages without restarting TempMon. This update also fixes disk detail
-visibility, SMART labels, missing readings, shutdown and Debian autostart.
-See the [release notes](RELEASE_NOTES_2.0.1.md) and [changelog](CHANGELOG.md).
+## Linux disk statistics
+
+Open **Drives → Statistics** (**Накопители → Статистика**) on any drive.
+Each row expands independently. **Reset** asks for confirmation and starts a
+new session for that device with the next fresh sample. Kernel counters and
+other devices are unaffected. Statistics live in memory only, including while
+the window is hidden.
+
+* Session bytes count completed block transfers. Kernel totals cover the period
+  since device registration or counter reset. SMART Host Writes can cover a
+  different period or several namespaces. Neither measures internal NAND writes.
+* Min and max describe polling intervals, including idle intervals. Averages
+  are time weighted. Busy estimates time with outstanding I/O. Coverage shows
+  how much observation time contributed to rates and busy separately.
+* After sleep or a lost sample, confirmed counter differences can still count
+  toward session bytes. Gaps contribute no speed or busy observations.
+* Each row represents an OS-visible block device. Stacked layers, partitions
+  and unverified identities are excluded from accumulation. Paths to the same
+  storage can be ambiguous. There is no machine-wide sum.
+
+Use the bundled Magpie sources with the default `tempmon-storage` feature.
+The optional proto2 extension requires a matching backend and Linux
+`diskseq` for session statistics. Older backends retain basic telemetry.
+
+### De-identified diagnostic export
+
+Right-click the tray icon and open **De-identified diagnostic export**
+(**Обезличенный диагностический экспорт**). Pick one drive or **All drives**.
+Review the JSON under Details before saving. The file captures the selection
+at that moment, even if a drive disconnects while the save dialog is open.
+TempMon uses RAM only for the snapshot, including any previously requested
+SMART data. It never refreshes SMART for export.
+
+The file can still identify a system indirectly through model, capacity,
+time and usage. Review it before sharing. Choosing a location can wake a
+drive. Use a regular file in a trusted directory without symbolic links.
+New files require a filesystem supporting hard links.
+See the [schema and safety notes](docs/storage-export.md) and
+[synthetic example](docs/storage-example.json).
+
+### Passive write warnings
+
+Open **Settings → Drive write warnings**. The default is **Off**. **Card only**
+keeps indications inside TempMon. **Card and system alerts** also requires
+**Enable system alerts**. Your desktop may retain notifications in its history.
+Each eligible drive can notify once per episode, at least ten minutes apart
+or longer if the configured alert cooldown is longer.
+
+| Sensitivity | 30 s minimum (MiB/s) | Factor | Minute minimum (MiB/s) | Factor |
+| --- | ---: | ---: | ---: | ---: |
+| Low | 128 | 12 | 16 | 6 |
+| Normal | 64 | 8 | 8 | 4 |
+| High | 16 | 4 | 2 | 2 |
+
+These experimental values control notifications and have no safety significance.
+A burst requires two successive samples whose 30-second averages reach the
+threshold. Sustained writes require 8 of 10 complete minutes at or above the
+minute threshold. Each threshold uses the higher of its minimum and its factor
+times the median of up to 60 eligible earlier minutes. Until 15 eligible minutes
+are available outside the ten-minute window, only the minimum applies.
+
+Edit individual fields or restore the profile. Empty fields inherit defaults.
+**Drives → Statistics → Drive thresholds** overrides individual fields for
+one generation in memory until removal, disabling detection or exit. Changes
+to effective thresholds clear that drive’s windows and learning. Statistics
+reset also clears learning. Neither action cancels a notification cooldown.
+
+Gaps and intervals longer than 1.5 polling periods break coverage. Repeated
+gaps can prevent detection. Backups, builds and buffered writes can trigger
+warnings. Slow writes and short spikes can go undetected. The observations
+cannot establish cause, usefulness, process identity or SSD wear. TempMon
+never limits writes or controls processes and makes no extra SMART requests.
+
+## What's new in Linux 2.1.0
+
+The tray identifies the hottest GPU and flags stale readings. Temperature
+alerts work independently for each GPU. TempMon limits detailed GPU and fan
+polling while you work. Use **Drives → Statistics** to compare read and write
+rates with session totals. **Details → SMART** shows available NVMe wear,
+spare capacity and ATA attributes from UDisks2. Enable write warnings to
+detect bursts and sustained activity. Export a JSON snapshot from the tray
+to investigate a drive without sharing direct identifiers. See the [changelog](CHANGELOG.md).
 
 ### Language
 
@@ -28,25 +107,25 @@ default to the system language. TempMon saves the choice in
 
 Check `/etc/os-release` for the Debian codename and run `dpkg --print-architecture`.
 These packages support **amd64**. From the [GitHub releases](https://github.com/root-keeper/BRT-TempMon/releases),
-download **one** 2.0.1 DEB for your system and the accompanying `SHA256SUMS`.
-The two builds have the same package name and version (`tempmon` 2.0.1-1)
+download **one** 2.1.0 DEB for your system and the accompanying `SHA256SUMS`.
+The two builds have the same package name and version (`tempmon` 2.1.0-1)
 but contain separately compiled Magpie executables.
 
-If upgrading, quit TempMon from the tray first. Your 2.0.0 settings are preserved.
+If upgrading, quit TempMon from the tray first. Your 2.0.0 and 2.0.1 settings are preserved.
 Run the matching commands in your download directory.
 
 **Debian 13 (Trixie)**
 
 ```bash
-grep -F '  tempmon_2.0.1_amd64_debian13.deb' SHA256SUMS | sha256sum -c - &&
-    sudo apt install ./tempmon_2.0.1_amd64_debian13.deb
+grep -F '  tempmon_2.1.0_amd64_debian13.deb' SHA256SUMS | sha256sum -c - &&
+    sudo apt install ./tempmon_2.1.0_amd64_debian13.deb
 ```
 
 **Debian 14 (Forky)**
 
 ```bash
-grep -F '  tempmon_2.0.1_amd64_debian14.deb' SHA256SUMS | sha256sum -c - &&
-    sudo apt install ./tempmon_2.0.1_amd64_debian14.deb
+grep -F '  tempmon_2.1.0_amd64_debian14.deb' SHA256SUMS | sha256sum -c - &&
+    sudo apt install ./tempmon_2.1.0_amd64_debian14.deb
 ```
 
 Launch **BRT™ TempMon** from
@@ -57,6 +136,14 @@ Settings, save, then enable it again.
 
 To uninstall, disable autostart, quit TempMon and run `sudo apt remove tempmon`.
 Your personal settings remain in the XDG configuration directory.
+
+### Corresponding source for Linux 2.1.0
+
+Both Debian builds use the same [source archive](https://github.com/root-keeper/BRT-TempMon/releases/download/v2.1.0/tempmon-2.1.0-source.tar.xz).
+Download it with [SHA256SUMS](https://github.com/root-keeper/BRT-TempMon/releases/download/v2.1.0/SHA256SUMS).
+The archive includes the offline Cargo inputs and records the tested revision in
+`SOURCE_COMMIT`. Follow [REBUILD.md](REBUILD.md) to verify the internal manifests,
+build offline or relink with a modified udisks2 library.
 
 ## Real-world use case
 
@@ -70,20 +157,36 @@ problem and evaluate fixes. See [KDE bug 522615](https://bugs.kde.org/show_bug.c
 
 - **System tray:** HiDPI three-circle gradient indicator (`C` CPU, `G` GPU, `R` RAM),
   compact tooltip, and over-temperature / RAM threshold notifications.
+  If a telemetry request fails, an amber exclamation mark replaces the circles.
+  The tooltip and tray menu mark the last readings as stale and show their age
+  in seconds, updated on each retry. Before the first successful reading, they
+  show “No data”. Cached readings never trigger alerts. Live indicators and
+  alert checks resume automatically when telemetry returns.
 - **CPU:** model, total load, per-thread load and frequency, package and
   per-core temperatures, RAPL power, throttling status, voltage (when exposed by
   hwmon), and frequency governor/driver profile.
-- **GPU:** Intel Xe extended telemetry plus AMD / NVIDIA / i915 support through
+- **GPU:** Intel Xe extended telemetry plus driver-dependent readings through
   Magpie. Shows overall load and separate Render/3D, Compute, Video and Copy
   activity; VRAM and GTT; GPU, VRAM, memory-controller, PCIe and VRAM-channel
   temperatures; card and GPU-chip power; GT0/GT1 frequencies; fan speed; current
   and maximum PCIe link; throttle reasons; and optional GPU processes.
+  Each expanded card requests its own details. Collapsed cards keep the summary
+  and history, including Xe fallback readings for load, frequency, power and GTT.
+  With the window hidden, temperature checks continue for every GPU at the
+  configured update interval. TempMon skips supplemental Xe fdinfo scans and
+  fan requests in this mode.
+- **Fans:** while the window is open, TempMon checks the fan list on the slow
+  interval (five seconds by default), even when the previous list was empty.
+  A failed fan request leaves the current CPU and GPU readings available for
+  temperature alerts.
 - **Memory:** used / available / total RAM, Swap, and ZRAM compression statistics
   without double-counting compressed pages.
 - **Storage:** physical disks (NVMe, SSD, HDD, USB) discovered in real time with
   model, type, capacity, read/write throughput, busy percentage, response time and
   temperature. Open **Details → SMART** to request drive attributes on demand.
-  Background temperature readings depend on the driver and can affect drive sleep timers.
+  The bundled backend uses cached UDisks2 temperatures and kernel counters.
+  It skips disk hwmon probes and filesystem usage scans. Temperature may be
+  unavailable or stale. HDD standby behavior has not been verified.
 - **Interface:** compact cards, progress bars, optional history sparklines,
   expandable *Details* sections, automatic light/dark theme detection for KDE,
   configurable update interval and alert thresholds, XDG-compliant settings, and
@@ -99,29 +202,44 @@ appears when Magpie reports a SMART interface. The available data depends on
 UDisks2, device support, permissions and any USB bridge. TempMon uses the
 bundled Magpie backend and does not require smartmontools.
 
-- **NVMe** can report percentage used, available spare, host reads and writes,
-  power cycles, unsafe shutdowns and media errors. Percentage used is a vendor
-  estimate of endurance consumed. It can exceed 100% and does not predict failure.
-- **ATA** shows normalized attributes and interpreted values with units where
-  available. An unknown unit gives an unavailable reading.
-- The self-test result describes the last test. It does not establish overall
-  drive health. TempMon never starts a self-test.
+The first click reads the UDisks2 cache. Reopening the dialog shows the last
+reading in RAM. **Read again** requests another snapshot. TempMon never
+schedules a SMART update or starts a self-test. A drive can still be managed
+independently by UDisks2. The source update time and local receipt time can
+differ. A reading is marked stale after one hour, on lost telemetry, a failed
+reread or a source change during collection. Unknown source age is shown
+explicitly. A detected device replacement clears its snapshot.
+
+- **NVMe** shows the UDisks2 Critical Warning list, available spare and its
+  threshold, and the manufacturer's estimate of endurance consumed. This
+  estimate can exceed 100% and does not predict failure. Only the composite
+  temperature is compared to the warning and critical thresholds. Additional
+  sensors keep their slot numbers when supported by Magpie.
+- **SMART Host Reads/Writes** are estimated lifetime controller bytes and may
+  span namespaces. Keep these separate from kernel counters, TempMon session
+  totals and physical NAND writes. Controller busy time, power cycles, unsafe
+  shutdowns, media errors and error log entries are independent counters.
+- **ATA** separates SmartFailing from the last self-test result. The scrollable
+  table shows normalized, worst and threshold values, hexadecimal flags and
+  interpreted values where units are known. Vendor-specific meanings vary.
+- Missing fields show N/A. A partial response can still contain useful values.
+  Older Magpie binaries lack the extended fields and cannot confirm sensor
+  positions or check a device generation during a request.
 
 ### Known limitations and testing
 
 - Sensor coverage varies by hardware, driver and permissions. Extended GPU
-  details are specific to Intel `xe`. On multi-GPU systems the tray and GPU
-  temperature alerts use the first GPU in the list.
-- A desktop with a working system tray is needed for tray controls. While
-  Magpie is unavailable, the tray may retain the last readings. Check the
-  connection status in the main window.
-- Both Debian packages were tested in containers with Qt offscreen. The
-  2.0.1 desktop check used KDE Plasma on Wayland on one Forky system, including
-  a real NVMe SMART request. ATA SMART and other GPU combinations were tested
-  with synthetic data. A fresh Plasma login and desktop notification delivery
-  were not tested.
-- The [Mission Center comparisons and resource measurements](TESTS.md) were
-  recorded for **2.0.0**. No comparative benchmarks were run for 2.0.1.
+  details are specific to Intel `xe`. Each GPU has its own temperature alert
+  cooldown. The tray identifies the hottest GPU reporting a temperature.
+  If all temperatures are unavailable, it shows one GPU’s other metrics
+  with N/A for temperature.
+- A desktop with a working system tray is needed for tray controls.
+- Desktop checks used KDE Plasma on Wayland on Debian Forky, a Core i5-10400F,
+  one Arc B580 (Xe), Samsung 970 EVO Plus, Kingston SHFS37A and WD10EZEX.
+  Cached NVMe and ATA readings were available on this machine. Multiple GPUs
+  were simulated. Other GPUs, USB bridges, RAID, hotplug and suspend/resume
+  have not been verified on hardware for this release.
+- [Earlier benchmarks](TESTS.md) describe 2.0.0 only.
 
 ### Windows 2.0.0 (experimental)
 
@@ -133,7 +251,7 @@ Two original Windows tray implementations are kept in the repository:
   the bundled `LibreHardwareMonitorLib.dll` in-process through pythonnet.
 
 The Windows code and runtime assemblies are preserved for reference and future
-work, but are not tested for Linux 2.0.1. See
+work, but are not tested for Linux 2.1.0. See
 [WINDOWS_LHM.md](WINDOWS_LHM.md).
 
 ## Architecture
@@ -186,7 +304,7 @@ them from the pinned inputs as described below.
 
 The packaged targets are Debian 13 (Trixie) and Debian 14 (Forky) on amd64.
 Other Linux distributions require equivalent libraries and kernel interfaces
-and have not been verified for 2.0.1.
+and have not been verified for 2.1.0.
 
 Runtime packages for running from source on Debian 13 and 14:
 
@@ -242,8 +360,8 @@ cd BRT-TempMon
 
 The first Magpie build needs network access to fetch pinned Cargo crates and the
 pinned nvtop source tarball (verified against its SHA-256 in
-`third_party/magpie/VERSION.json` and `nvtop.json`). After caches are populated,
-`MAGPIE_OFFLINE=1 ./scripts/build_magpie.sh` builds without network access.
+`third_party/magpie/VERSION.json` and `nvtop.json`). With the source archive or verified inputs in inputs/,
+`MAGPIE_OFFLINE=1 ./scripts/build_magpie.sh` builds without network access. See [REBUILD.md](REBUILD.md).
 
 ### User-level installation (no root)
 
@@ -274,14 +392,14 @@ export CARGO_BUILD_JOBS=2
 CFLAGS="-ffile-prefix-map=$PWD/=" ./scripts/build_magpie.sh
 python3 -m unittest discover -s tests -v
 ./scripts/build_deb.sh
-dpkg-deb --info dist/tempmon_2.0.1_amd64.deb
+dpkg-deb --info dist/tempmon_2.1.0_amd64.deb
 ```
 
 Copy each output to a separate file with the distribution suffix shown above.
 To install or remove the local build on a matching system:
 
 ```bash
-sudo apt install ./dist/tempmon_2.0.1_amd64.deb
+sudo apt install ./dist/tempmon_2.1.0_amd64.deb
 sudo apt remove tempmon
 ```
 
@@ -305,8 +423,7 @@ Magpie executable. Python, Qt6, Protobuf, and NNG stay explicit:
 `libdrm2` stays explicit as well: Magpie reaches DRM through `libgbm1` and does
 not link `libdrm.so.2` directly.
 
-AppImage, RPM, ARM64, and Windows are not selected. Publishing is disabled. The 2.0.1 packages were built and tested locally
-using separate rootless Podman environments.
+AppImage, RPM, ARM64, and Windows are not selected. Publishing is disabled. Local release builds use separate rootless Podman environments.
 
 ### Rebuilding generated files
 
@@ -349,10 +466,15 @@ GPLv3 text is in [LICENSE](LICENSE); the version-or-later notice is in
 [COPYRIGHT](COPYRIGHT). The project is based on the TempMon project and is
 authored and maintained by **ByReT (FqU)**.
 
+The Debian packages install the component index at
+`/usr/share/doc/tempmon/COMPONENTS.txt`. It includes the MIT text for
+drm-fourcc and the MPL-2.0 notices for UPower. The source archive includes
+the editable UPower files and udisks2 sources under LGPL-2.1.
+
 Third-party components retain their original licenses and copyrights and are not
 relicensed by BRT™ TempMon. Magpie and its bundled nvtop component are licensed
-under GPL-3.0-or-later. The hardware name database is distributed under
-GPL-2.0-only / LGPL-2.1-or-later, with linux-hardware.org Wi-Fi name data under
+under GPL-3.0-or-later. The hardware database includes the upstream texts for
+GPLv2 and LGPLv2.1, with linux-hardware.org Wi-Fi name data under
 CC BY 4.0. LibreHardwareMonitor is licensed under MPL-2.0 and is used only by the
 experimental Windows implementation. Full notices and license texts are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
