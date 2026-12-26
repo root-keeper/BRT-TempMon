@@ -19,7 +19,9 @@ from tempmon.models import CpuSnapshot, GpuSnapshot, MemorySnapshot, SystemSnaps
 from tempmon.proto import cpu_pb2, disks_pb2, fan_pb2, gpus_pb2, memory_pb2
 from tempmon.qt_compat import QtCore, QtWidgets
 from tempmon.settings import TempMonSettings, config_file_path
-from tempmon.ui.cards import format_smart_dialog_text
+from tempmon.smart import Request
+from tempmon.ui.smart import details, ata_row
+from tempmon.models import DiskSnapshot
 from tempmon.ui.main_window import TempMonMainWindow
 from tempmon.ui.tray import make_tray_icon
 
@@ -60,6 +62,7 @@ class LinuxTests(unittest.TestCase):
                         self.assertEqual({int(f[0]) for f in fields}, set(range(len(node.args)-1)), key)
         keys.update(("None", "Unknown", "Floppy", "Optical", "Aborted", "Fatal Error",
                      "In Progress", "Compute", "3D+Compute"))
+        keys.update(disks_pb2.SmartData.TestResult.keys())
         self.assertEqual(keys, set(i18n._RU))
         for key, translation in i18n._RU.items():
             self.assertNotRegex(key, "[А-Яа-яЁё]")
@@ -145,6 +148,9 @@ class LinuxTests(unittest.TestCase):
 
     def test_smart(self):
         worker = self.worker()
+        def format_smart_dialog_text(s):
+            return str(list(details(s))) + str(list(map(ata_row, s.ata_attributes)))
+
         results = []
         worker.smart_ready.connect(lambda *args: results.append(args))
         data = disks_pb2.SmartData(powered_on_seconds=7200, last_update_time=10, test_result=1)
@@ -152,7 +158,7 @@ class LinuxTests(unittest.TestCase):
         data.nvme.media_errors = 0
         data.nvme.total_data_written = 4096
         worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
-        worker.fetch_disk_smart("nvme7n1")
+        worker.fetch_disk_smart(Request("nvme7n1", (), 1))
         smart = results[-1][1]
         self.assertIsNone(smart.avail_spare)
         self.assertEqual(smart.media_errors, 0)
@@ -162,7 +168,7 @@ class LinuxTests(unittest.TestCase):
         data.ata.attributes.add(id=197, name="Pending", flags=0, value=99, worst=98,
                                 threshold=1, pretty=3, pretty_unit=3)
         worker._client.get_disk_smart.return_value = data.FromString(data.SerializeToString())
-        worker.fetch_disk_smart("sda")
+        worker.fetch_disk_smart(Request("sda", (), 1))
         text = format_smart_dialog_text(results[-1][1])
         self.assertIn("Pending", text)
         self.assertIn("Секторов: 3", text)
@@ -170,7 +176,7 @@ class LinuxTests(unittest.TestCase):
         data.ata.attributes[0].pretty_unit = 0
         data.ata.attributes[0].pretty = 1234567
         worker._client.get_disk_smart.return_value = data
-        worker.fetch_disk_smart("sda")
+        worker.fetch_disk_smart(Request("sda", (), 1))
         text = format_smart_dialog_text(results[-1][1])
         self.assertNotIn("1234567", text)
         self.assertIn("н/д", text)
@@ -436,7 +442,9 @@ class LinuxTests(unittest.TestCase):
         self.assertIn("Соберите", win.lbl_status.toolTip())
         self.assertEqual(win.act_quit.text(), "Выход")
         with patch.object(QtWidgets.QMessageBox, "information") as dialog:
-            win._on_smart_ready("sda", None, "no_data")
+            win.show()
+            win.smart.sync([DiskSnapshot("sda")], False)
+            win._on_smart_ready(win.smart.begin("sda"), None, "no_data")
             self.assertIn("нет данных", dialog.call_args.args[2])
 
     def test_failed_dial_cleanup(self):

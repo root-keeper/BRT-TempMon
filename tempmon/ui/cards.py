@@ -8,7 +8,6 @@ from collections.abc import Callable
 from tempmon.i18n import telemetry_label, tr
 from tempmon.models import (
     CpuSnapshot,
-    DiskSmartSnapshot,
     DiskSnapshot,
     GpuSnapshot,
     MemorySnapshot,
@@ -683,35 +682,3 @@ class DisksCard(CollapsibleCard):
                 if disk.is_rotational:
                     parts.append(tr("HDD (no forced wake-up)"))
                 lbl_extra.setText(" · ".join(parts) if parts else f"SMART: {disk.smart_interface or tr('N/A')}")  # type: ignore[attr-defined]
-
-
-def format_smart_dialog_text(smart: DiskSmartSnapshot) -> str:
-    lines = [
-        tr("Drive: {0} ({1})", smart.disk_id, smart.interface),
-        tr("Last SMART self-test: {0}", telemetry_label(smart.test_result)),
-        tr("Power-on time: {0:.0f} h", smart.powered_on_hours) if smart.powered_on_hours is not None else tr("Power-on time: N/A"),
-    ]
-    if smart.interface == "NVMe":
-        lines.extend(
-            [
-                tr("Percentage used: {0}%", smart.percent_used) if smart.percent_used is not None else tr("Wear: N/A"),
-                tr("Available spare: {0}%", smart.avail_spare) if smart.avail_spare is not None else tr("Available spare: N/A"),
-                tr("Media errors: {0}", smart.media_errors) if smart.media_errors is not None else tr("Media errors: N/A"),
-                tr("Unsafe shutdowns: {0}", smart.unsafe_shutdowns) if smart.unsafe_shutdowns is not None else "",
-                tr("Power cycles: {0}", smart.power_cycles) if smart.power_cycles is not None else "",
-                tr("Total read: {0}", fmt_bytes(smart.total_read_bytes)) if smart.total_read_bytes is not None else "",
-                tr("Total written: {0}", fmt_bytes(smart.total_written_bytes)) if smart.total_written_bytes is not None else "",
-            ]
-        )
-    elif smart.ata_attributes:
-        lines.append(tr("\nKey ATA attributes (ID | Name | Val/Worst/Thresh | Interpreted):"))
-        for aid, name, val, worst, thresh, pretty, unit in smart.ata_attributes[:20]:
-            # UDisks pretty_unit 0 means the interpreted value must be ignored.
-            value = {
-                1: str(pretty),
-                2: f"{pretty}{tr(' ms')}",
-                3: tr("{0} sectors", pretty),
-                4: f"{pretty} mK",
-            }.get(unit, tr("N/A"))
-            lines.append(f"  {aid:3d}  {name:<32s}  {val:3d}/{worst:3d}/{thresh:3d}  {value}")
-    return "\n".join(line for line in lines if line != "")

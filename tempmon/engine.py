@@ -10,11 +10,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from tempmon.collectors import CpuExtraCollector, DiskExtraCollector, GpuExtraCollector
+from tempmon.smart import Request, decode
 from tempmon.disk_stats import Sessions
 from tempmon.magpie_client import MagpieClient, MagpieError
 from tempmon.models import (
     CpuSnapshot,
-    DiskSmartSnapshot,
     DiskSnapshot,
     GpuProcessInfo,
     GpuSnapshot,
@@ -43,14 +43,6 @@ _PROC_KIND_NAMES = {
     gpus_pb2.Process.Kind.Compute: "Compute",
     gpus_pb2.Process.Kind.GraphicalCompute: "3D+Compute",
 }
-
-_SMART_RESULT_NAMES = {
-    disks_pb2.SmartData.TestResult.Success: "OK",
-    disks_pb2.SmartData.TestResult.Aborted: "Aborted",
-    disks_pb2.SmartData.TestResult.FatalError: "Fatal Error",
-    disks_pb2.SmartData.TestResult.InProgress: "In Progress",
-}
-
 
 def _finite(value: float) -> float | None:
     """Discard undefined samples before history, alerts or Qt receive them."""
@@ -140,7 +132,7 @@ class TelemetryWorker(QtCore.QObject):
 
     stopped = Signal()
     snapshot_ready = Signal(object)
-    smart_ready = Signal(str, object, str)  # disk_id, DiskSmartSnapshot | None, error_msg
+    smart_ready = Signal(object, object, str)  # Request, DiskSmartSnapshot | None, error_msg
 
     def __init__(
         self,
@@ -221,52 +213,18 @@ class TelemetryWorker(QtCore.QObject):
         self._default_gpu_details = default_gpu_details
         self._show_gpu_processes = show_gpu_processes
 
-    @Slot(str)
-    def fetch_disk_smart(self, disk_id: str) -> None:
+    @Slot(object)
+    def fetch_disk_smart(self, request: Request) -> None:
         if self._stopped or self._client is None:
-            self.smart_ready.emit(disk_id, None, "unavailable")
+            self.smart_ready.emit(request, None, "unavailable")
             return
         try:
-            raw = self._client.get_disk_smart(disk_id)
-            if raw is None:
-                self.smart_ready.emit(disk_id, None, "no_data")
-                return
-            iface = "NVMe" if raw.WhichOneof("data") == "nvme" else "ATA"
-            test_res = (
-                _SMART_RESULT_NAMES.get(raw.test_result, f"Code {raw.test_result}")
-                if raw.HasField("test_result")
-                else None
-            )
-            snap = DiskSmartSnapshot(
-                disk_id=disk_id,
-                interface=iface,
-                test_result=test_res,
-                powered_on_hours=raw.powered_on_seconds / 3600.0,
-            )
-            if iface == "NVMe":
-                nv = raw.nvme
-                snap.percent_used = nv.percent_used if nv.HasField("percent_used") else None
-                snap.avail_spare = nv.avail_spare if nv.HasField("avail_spare") else None
-                snap.media_errors = nv.media_errors if nv.HasField("media_errors") else None
-                snap.unsafe_shutdowns = (
-                    nv.unsafe_shutdowns if nv.HasField("unsafe_shutdowns") else None
-                )
-                snap.power_cycles = nv.power_cycles if nv.HasField("power_cycles") else None
-                snap.total_read_bytes = (
-                    nv.total_data_read if nv.HasField("total_data_read") else None
-                )
-                snap.total_written_bytes = (
-                    nv.total_data_written if nv.HasField("total_data_written") else None
-                )
-            elif raw.WhichOneof("data") == "ata":
-                for attr in raw.ata.attributes:
-                    snap.ata_attributes.append(
-                        (attr.id, attr.name, attr.value, attr.worst, attr.threshold, attr.pretty, attr.pretty_unit)
-                    )
-            self.smart_ready.emit(disk_id, snap, "")
-        except Exception as exc:
-            log.warning("SMART request failed: %s", exc)
-            self.smart_ready.emit(disk_id, None, "read_error")
+            raw = self._client.get_disk_smart(request.disk_id)
+            snap = decode(request.disk_id, raw) if raw is not None else None
+        except Exception:
+            self.smart_ready.emit(request, None, "read_error")
+            return
+        self.smart_ready.emit(request, snap, "" if snap else "no_data")
 
     def _get_proc_name(self, pid: int, now: float) -> str:
         cached = self._proc_name_cache.get(pid)
@@ -608,6 +566,9 @@ class TelemetryWorker(QtCore.QObject):
                     is_rotational=d_extra.is_rotational,
                     ejectable=bool(md.ejectable),
                     smart_interface=smart_if,
+                    generation=(md.io_sample.diskseq, md.io_sample.dev,
+                                listing.boot_id, listing.backend_id)
+                    if listing is not None and md.io_sample.diskseq else None,
                     temp_c=temp_c,
                     busy_pct=_finite(md.busy_percent) if rates else None,
                     rx_bytes_ps=int(md.rx_speed_bytes_ps) if rates else None,

@@ -191,6 +191,19 @@ class DiskSnapshot:
     power_state: str | None = None
     statistics: Statistics | None = None
     io_stale: bool = False
+    generation: tuple | None = None
+
+
+@dataclass(frozen=True)
+class AtaAttribute:
+    id: int | None
+    name: str
+    flags: int | None
+    value: int | None
+    worst: int | None
+    threshold: int | None
+    pretty: int | None
+    unit: int | None
 
 
 @dataclass
@@ -198,7 +211,18 @@ class DiskSmartSnapshot:
     disk_id: str
     interface: str
     test_result: str | None = None
-    powered_on_hours: float | None = None
+    received: int = 0
+    updated: int | None = None
+    powered_seconds: int | None = None
+    spare_thresh: int | None = None
+    ctrl_busy_minutes: int | None = None
+    num_err_log_entries: int | None = None
+    warn_composite_temp_thresh: int | None = None
+    crit_composite_temp_thresh: int | None = None
+    warn_composite_temp_time: int | None = None
+    crit_composite_temp_time: int | None = None
+    sensors: tuple[int, ...] = ()
+    truncated: bool = False
     percent_used: int | None = None
     avail_spare: int | None = None
     media_errors: int | None = None
@@ -206,7 +230,7 @@ class DiskSmartSnapshot:
     power_cycles: int | None = None
     total_read_bytes: int | None = None
     total_written_bytes: int | None = None
-    ata_attributes: list[tuple[int, str, int, int, int, int, int]] = field(default_factory=list)
+    ata_attributes: list[AtaAttribute] = field(default_factory=list)
 
 
 @dataclass

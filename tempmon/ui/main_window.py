@@ -17,8 +17,9 @@ from tempmon.ui.cards import (
     DisksCard,
     GpuCard,
     MemoryCard,
-    format_smart_dialog_text,
 )
+from tempmon.smart import Request, SmartCache
+from tempmon.ui.smart import SmartDialog
 from tempmon.ui.settings_dialog import SettingsDialog
 from tempmon.ui.theme import PaletteTheme, build_stylesheet, resolve_theme
 from tempmon.ui.tray import format_tray_lines, gpu_label, make_tray_icon, tray_gpu
@@ -39,7 +40,7 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
     _req_stop = Signal()
     _req_interval = Signal(int)
     _req_view_flags = Signal(bool, object, bool, bool)
-    _req_smart = Signal(str)
+    _req_smart = Signal(object)
 
     def __init__(self, start_minimized: bool = False) -> None:
         super().__init__()
@@ -53,6 +54,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
         self._quitting = False
         self._gpu_cards: dict[str, GpuCard] = {}
 
+        self.smart = SmartCache()
+        self._smart_dialog = None
         self._init_ui()
         self._init_tray()
         self._apply_theme()
@@ -231,27 +234,34 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
 
     @Slot(str)
     def _on_smart_clicked(self, disk_id: str) -> None:
-        self._req_smart.emit(disk_id)
+        request = self.smart.begin(disk_id)
+        if request:
+            self._req_smart.emit(request)
 
-    @Slot(str, object, str)
+    @Slot(object, object, str)
     def _on_smart_ready(
-        self, disk_id: str, smart: DiskSmartSnapshot | None, error_msg: str
+        self, request: Request, smart: DiskSmartSnapshot | None, error_msg: str
     ) -> None:
-        if self._quitting:
+        if self._quitting or not self.smart.accept(request, smart) or not self.isVisible():
             return
-        if smart is None:
+        disk_id = request.disk_id
+        if disk_id not in self.smart.last:
             message = {
                 "unavailable": tr("Magpie unavailable"),
                 "no_data": tr("No SMART data for this drive"),
                 "read_error": tr("Could not read SMART data"),
             }.get(error_msg, tr("SMART data unavailable"))
-            QtWidgets.QMessageBox.information(
-                self, f"SMART · {disk_id}", message
-            )
+            QtWidgets.QMessageBox.information(self, f"SMART · {disk_id}", message)
             return
-        QtWidgets.QMessageBox.information(
-            self, f"SMART · {disk_id}", format_smart_dialog_text(smart)
-        )
+        if self._smart_dialog:
+            self._smart_dialog.close()
+        dialog = SmartDialog(self, self.smart.last[disk_id], disk_id in self.smart.failed)
+        self._smart_dialog = dialog
+        dialog.finished.connect(self._smart_closed)
+        dialog.open()
+
+    def _smart_closed(self):
+        self._smart_dialog = None
 
     def _ensure_gpu_cards(self, snap: SystemSnapshot) -> None:
         present = {g.gpu_id for g in snap.gpus}
@@ -319,6 +329,13 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             return
         was_offline = self.disks_card.offline
         self.disks_card.offline = snap.magpie_error is not None
+        self.smart.sync(snap.disks, self.disks_card.offline)
+        if self._smart_dialog:
+            data = self._smart_dialog.data
+            if self.smart.last.get(data.disk_id) is not data:
+                self._smart_dialog.close()
+            else:
+                self._smart_dialog.refresh(data, data.disk_id in self.smart.failed)
         self._last_snap = snap
         self._update_status(snap)
         if snap.magpie_error is not None:
@@ -516,6 +533,8 @@ class TempMonMainWindow(QtWidgets.QMainWindow):
             self._render_cards(self._last_good)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:  # noqa: N802
+        if self._smart_dialog:
+            self._smart_dialog.close()
         super().hideEvent(event)
         self._sync_view_flags(visible=False)
 
