@@ -457,6 +457,25 @@ class LinuxTests(unittest.TestCase):
         self.assertIsNone(frames[-1].magpie_pid)
         self.assertEqual(worker.latest_writes, {})
 
+    def test_incomplete_cpu_reply_is_not_zero_load(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.proto import ipc_pb2
+
+        client = MagpieClient(Path("fake"), Path(self.tmp.name))
+        partial = ipc_pb2.Response()
+        partial.cpu.cpu.SetInParent()
+        complete = ipc_pb2.Response()
+        complete.cpu.cpu.CopyFrom(wire(cpu_pb2.Cpu, total_usage_percent=0))
+        with patch.object(client, "_ensure_connected_locked") as connect, \
+                patch.object(client, "_start_locked"):
+            socket = connect.return_value
+            for invalid in (partial.SerializePartialToString(), b"\\xff"):
+                socket.request.return_value = invalid
+                with self.assertRaises(MagpieError):
+                    client.get_cpu()
+            socket.request.return_value = complete.SerializeToString()
+            self.assertEqual(client.get_cpu().total_usage_percent, 0)
+
     def test_failed_dial_cleanup(self):
         from tempmon.magpie_client import MagpieClient
         from tempmon.nng_ipc import NngError

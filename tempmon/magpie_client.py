@@ -262,6 +262,8 @@ class MagpieClient:
                     raw = sock.request(payload)
                     resp = ipc_pb2.Response()
                     resp.ParseFromString(raw)
+                    if not resp.IsInitialized():
+                        raise MagpieError("Incomplete Magpie response")
                     if resp.WhichOneof("body") == "error":
                         raise MagpieError(f"Magpie returned IPC error: {resp.error.message}")
                     return resp
