@@ -1,0 +1,94 @@
+"""Stage the Linux corresponding source from a clean Git revision and pinned archives."""
+from pathlib import Path
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from component_notices import HOME, LOCK, M, ROOT, archive, checked, graph
+
+
+def export(repo, revision, dest, files):
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run(['git', 'archive', revision, '--', *files], cwd=repo, stdout=stream, check=True)
+        stream.seek(0)
+        with tarfile.open(fileobj=stream) as tar:
+            tar.extractall(dest, filter='data')
+
+
+def stage(dest, nvtop):
+    if subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT):
+        sys.exit('Commit changes before staging sources')
+    rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    dest.mkdir()
+    export(ROOT, rev, dest, [
+        'LICENSE', 'COPYRIGHT', 'CHANGELOG.md', 'README.md', 'THIRD_PARTY_NOTICES.md',
+        'REBUILD.md', 'tempmon', 'tempmon_linux.py', 'assets/tempmon.svg', 'integration',
+        '*_linux.sh', 'third_party/magpie', 'scripts/*.sh', 'scripts/*.py', 'tests',
+        ':!scripts/run_benchmarks.py'])
+    (dest / 'SOURCE_COMMIT').write_text(rev + '\n')
+    inputs = dest / 'inputs'
+    registry = inputs / 'registry'
+    registry.mkdir(parents=True)
+    spec = json.loads((M / 'platform-linux/3rdparty/nvtop/nvtop.json').read_text())
+    shutil.copyfile(checked(nvtop, spec['source-hash']), inputs / 'nvtop.tar.gz')
+    required = graph('normal,build,dev')
+    index = HOME / 'registry/index/index.crates.io-1949cf8c6b5b557f/.cache'
+    for key, package in LOCK.items():
+        name, version = key
+        if 'checksum' not in package:
+            continue
+        # Cargo resolves the whole lock. Only Linux requires source archives.
+        prefix = str(len(name)) if len(name) < 3 else (
+            '3/' + name[0] if len(name) == 3 else name[:2] + '/' + name[2:4])
+        path = Path(prefix, name)
+        records = (index / path).read_bytes().split(b'\0')
+        line = records[records.index(version.encode()) + 1]
+        entry = json.loads(line)
+        if (entry['name'], entry['vers'], entry['cksum']) != (*key, package['checksum']):
+            raise ValueError(f'Bad registry entry for {key}')
+        target = registry / 'index' / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('ab') as out:
+            out.write(line + b'\n')
+        if key in required:
+            shutil.copy(archive(*key), registry)
+    url, revision = LOCK['upower_dbus', '0.3.2']['source'][4:].split('?rev=')
+    revision = revision.split('#')[0]
+    checkout = next((HOME / 'git/checkouts').glob('*/' + revision[:7]))
+    export(checkout, revision, inputs / 'git', ['upower', 'LICENSE.md', 'Cargo.toml'])
+    up = inputs / 'git/upower'
+    # Directory sources cannot inherit dependencies from the omitted workspace.
+    manifest = up / 'Cargo.toml'
+    shutil.copy(manifest, up / 'Cargo.toml.orig')
+    manifest.write_text(manifest.read_text().replace('serde.workspace = true',
+                        'serde = { version = "1.0", features = ["derive"] }')
+                        .replace('zbus.workspace = true', 'zbus = "5.14.0"'))
+    (up / '.cargo-checksum.json').write_text('{"files":{},"package":null}')
+    (dest / '.cargo').mkdir()
+    (dest / '.cargo/config.toml').write_text(f"""
+[source.crates-io]
+replace-with = "local"
+[source.local]
+local-registry = "inputs/registry"
+[source.upower]
+git = "{url}"
+rev = "{revision}"
+replace-with = "bindings"
+[source.bindings]
+directory = "inputs/git"
+[net]
+offline = true
+""")
+    with (dest / 'SHA256SUMS').open('w') as sums:
+        for path in sorted(dest.rglob('*')):
+            if path.is_file() and path != dest / 'SHA256SUMS':
+                print(hashlib.sha256(path.read_bytes()).hexdigest(), ' ' + str(path.relative_to(dest)), file=sums)
+
+
+if __name__ == '__main__':
+    stage(Path(sys.argv[1]), Path(sys.argv[2]))

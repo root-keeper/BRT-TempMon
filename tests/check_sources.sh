@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$1"
+for file in SOURCE_COMMIT SHA256SUMS inputs/nvtop.tar.gz inputs/registry/udisks2-0.3.1.crate inputs/git/upower/LICENSE third_party/magpie/src/types/src/disks.proto scripts/gen_proto.sh REBUILD.md; do
+    test -s "$file" || { echo "Missing source input $file" >&2; exit 1; }
+done
+sha256sum --quiet -c SHA256SUMS
+test -z "$(find . \( -name '*.dll' -o -name .git -o -name HANDOFF -o -name __pycache__ -o -name target \) -print -quit)"
+export CARGO_HOME=$(mktemp -d)
+trap 'rm -rf "$CARGO_HOME"' EXIT
+cd third_party/magpie/src
+cargo tree --frozen -p magpie -e normal,build >/dev/null
