@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from tempmon.nng_ipc import NngError, NngReqSocket
 from tempmon.proto import (
@@ -76,6 +76,7 @@ class MagpieClient:
         runtime_dir: Path | None = None,
         minimal_warmup: bool = True,
         recv_timeout_ms: int = 2500,
+        interrupted: Callable[[], bool] = lambda: False,
     ) -> None:
         self.magpie_bin = magpie_bin or find_magpie_binary()
         self.runtime_dir = runtime_dir or default_runtime_dir()
@@ -87,7 +88,8 @@ class MagpieClient:
         self._sock: NngReqSocket | None = None
         self._socket_path: Path | None = None
         self._socket_url: str | None = None
-        self._stopping = False
+        self._cancelled = threading.Event()
+        self._interrupted = interrupted
         self._restart_count = 0
 
     @property
@@ -110,7 +112,7 @@ class MagpieClient:
 
     def start(self, timeout_s: float = 6.0) -> None:
         with self._lock:
-            self._stopping = False
+            self._cancelled.clear()
             self._start_locked(timeout_s=timeout_s)
 
     def _cleanup_socket_file(self) -> None:
@@ -126,6 +128,15 @@ class MagpieClient:
 
     def _start_locked(self, timeout_s: float = 6.0) -> None:
         self._stop_locked()
+        if self._stopping():
+            raise MagpieError("Magpie startup cancelled")
+        try:
+            self._launch_locked(timeout_s)
+        except Exception:
+            self._stop_locked()
+            raise
+
+    def _launch_locked(self, timeout_s: float) -> None:
         with private_directory(self.runtime_dir):
             pass
 
@@ -154,7 +165,8 @@ class MagpieClient:
             self._proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
+                # Keep exit status and IPC diagnostics without an undrained pipe.
+                stderr=subprocess.DEVNULL,
                 start_new_session=True,
                 env=env,
             )
@@ -165,16 +177,10 @@ class MagpieClient:
         deadline = time.monotonic() + timeout_s
         last_err: Exception | None = None
         while time.monotonic() < deadline:
+            if self._stopping():
+                raise MagpieError("Magpie startup cancelled")
             if self._proc.poll() is not None:
-                stderr_txt = ""
-                if self._proc.stderr is not None:
-                    try:
-                        stderr_txt = self._proc.stderr.read().decode("utf-8", errors="replace").strip()
-                    except Exception:
-                        pass
-                raise MagpieError(
-                    f"Magpie exited during startup (rc={self._proc.returncode}): {stderr_txt}"
-                )
+                raise MagpieError(f"Magpie exited during startup (rc={self._proc.returncode})")
             sock = None
             try:
                 sock = NngReqSocket(recv_timeout_ms=self.recv_timeout_ms, send_timeout_ms=1500)
@@ -186,14 +192,19 @@ class MagpieClient:
             finally:
                 if sock is not None and self._sock is not sock:
                     sock.close()
-            time.sleep(0.05)
+            self._cancelled.wait(0.05)
 
-        self._stop_locked()
         raise MagpieError(f"Timed out connecting to Magpie at {self._socket_url}: {last_err}")
 
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def _stopping(self) -> bool:
+        return self._cancelled.is_set() or self._interrupted()
+
     def stop(self) -> None:
+        self.cancel()
         with self._lock:
-            self._stopping = True
             self._stop_locked()
 
     def _stop_locked(self) -> None:
@@ -220,16 +231,13 @@ class MagpieClient:
                         pass
                 except Exception:
                     pass
-            if proc.stderr is not None:
-                try:
-                    proc.stderr.close()
-                except Exception:
-                    pass
 
         self._cleanup_socket_file()
+        self._socket_path = None
+        self._socket_url = None
 
     def _ensure_connected_locked(self) -> NngReqSocket:
-        if self._stopping:
+        if self._stopping():
             raise MagpieError("MagpieClient is stopped")
         if self._proc is None or self._proc.poll() is not None or self._sock is None:
             if self._proc is not None and self._proc.poll() is not None:
@@ -257,13 +265,13 @@ class MagpieClient:
                     if resp.WhichOneof("body") == "error":
                         raise MagpieError(f"Magpie returned IPC error: {resp.error.message}")
                     return resp
-                except (NngError, Exception) as exc:
+                except Exception as exc:
                     last_err = exc
                     log.warning("Magpie request attempt %d failed: %s", attempt + 1, exc)
-                    if self._stopping:
+                    self._stop_locked()
+                    if attempt or self._stopping():
                         break
                     self._restart_count += 1
-                    self._start_locked()
             raise MagpieError(f"Magpie IPC failed after retry: {last_err}")
 
     def get_cpu(self) -> cpu_pb2.Cpu:

@@ -1149,3 +1149,50 @@ class RuntimeTests(unittest.TestCase):
                     child.kill()
             with _acquire_lock():
                 self.assertEqual((Path(root) / 'tempmon.lock').read_text(), str(os.getpid()))
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_only_one_intervening_restart(self):
+        from tempmon.magpie_client import MagpieClient
+        from tempmon.proto import ipc_pb2
+        client = MagpieClient(Path('fake'))
+        good = ipc_pb2.Response()
+        good.cpu.cpu.CopyFrom(wire(cpu_pb2.Cpu, total_usage_percent=10))
+        with patch.object(client, '_ensure_connected_locked') as connect, patch.object(client, '_start_locked'):
+            connect.return_value.request.side_effect = [TimeoutError(), TimeoutError(), good.SerializeToString()]
+            with self.assertRaises(MagpieError):
+                client.get_cpu()
+            self.assertEqual(client.restart_count, 1)
+            self.assertEqual(client.get_cpu().total_usage_percent, 10)
+
+    def test_noisy_startup_and_cleanup(self):
+        import threading
+        from tempmon.magpie_client import MagpieClient
+        with tempfile.TemporaryDirectory() as root:
+            child = Path(root) / 'child'
+            child.write_text('#!/bin/sh\nhead -c 262144 /dev/zero >&2\nexit 9\n')
+            child.chmod(0o700)
+            client = MagpieClient(child, Path(root))
+            with patch('tempmon.magpie_client.NngReqSocket') as sock:
+                from tempmon.nng_ipc import NngError
+                sock.return_value.dial.side_effect = NngError('dial', 1, 'waiting')
+                start = len(os.listdir('/proc/self/fd')), threading.active_count()
+                for _ in range(100):
+                    with self.assertRaisesRegex(MagpieError, 'rc=9'):
+                        client.start(timeout_s=0.5)
+                    self.assertIsNone(client._proc)
+                    self.assertIsNone(client.socket_url)
+                self.assertEqual((len(os.listdir('/proc/self/fd')), threading.active_count()), start)
+                self.assertFalse(list(Path(root).glob('*.ipc')))
+
+    def test_quit_during_request(self):
+        from tempmon.magpie_client import MagpieClient
+        client = MagpieClient(Path('fake'))
+        def delayed(payload):
+            client.cancel()
+            raise TimeoutError()
+        with patch.object(client, '_ensure_connected_locked') as connect, patch.object(client, '_start_locked'):
+            connect.return_value.request.side_effect = delayed
+            with self.assertRaises(MagpieError):
+                client.get_cpu()
+            self.assertEqual(client.restart_count, 0)
