@@ -9,6 +9,8 @@ import signal
 import sys
 import stat
 
+from tempmon.settings import TempMonSettings
+from tempmon.i18n import set_language, tr
 from tempmon.runtime import default_runtime_dir, private_directory
 from tempmon.qt_compat import QtCore, QtWidgets
 from tempmon.ui.main_window import TempMonMainWindow
@@ -47,7 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    lock_fd = _acquire_lock()
+    try:
+        lock_fd = _acquire_lock()
+    except OSError:
+        set_language(TempMonSettings.load().language, QtCore.QLocale.system().name())
+        print(tr("Cannot start TempMon. Check the private runtime directory and lock file."),
+              file=sys.stderr)
+        return 1
     if lock_fd is None:
         return 0
 

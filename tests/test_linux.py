@@ -1297,3 +1297,40 @@ class TelemetryProfileTests(unittest.TestCase):
             size = ctypes.c_size_t()
             self.assertEqual(get_size(sock._sock, b'recv-size-max', ctypes.byref(size)), 0)
             self.assertEqual(size.value, 16 * 1024 * 1024)
+
+
+class RuntimeRecoveryTests(unittest.TestCase):
+    def test_unsafe_legacy_fallback(self):
+        from tempmon.__main__ import main
+        import io
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            legacy = base / ('tempmon-runtime-' + str(os.getuid()))
+            legacy.mkdir(mode=0o755)
+            legacy.chmod(0o755)
+            TempMonSettings(language='en').save(base / 'tempmon/config.json')
+            with patch.dict(os.environ, XDG_RUNTIME_DIR='', XDG_CONFIG_HOME=root), \
+                    patch('tempmon.runtime.Path', side_effect=lambda path:
+                          base / 'missing' if path.startswith('/run/') else
+                          legacy if path.startswith('/tmp/') else Path(path)), \
+                    patch.object(Path, 'lstat', return_value=Path('/tmp').lstat()), \
+                    patch('sys.stderr', new_callable=io.StringIO) as errors:
+                for _ in range(2):
+                    self.assertEqual(main(['tempmon']), 1)
+                self.assertIn('runtime', errors.getvalue())
+                self.assertEqual(legacy.stat().st_mode & 0o777, 0o755)
+
+    def test_reconnect_after_runtime_loss(self):
+        from tempmon.magpie_client import MagpieClient
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / 'runtime'
+            client = MagpieClient(Path('fake'), runtime)
+            with self.assertRaises(MagpieError):
+                client.get_cpu()
+            runtime.mkdir(mode=0o700)
+            with patch('tempmon.magpie_client.subprocess.Popen') as proc, \
+                    patch('tempmon.magpie_client.NngReqSocket'):
+                proc.return_value.poll.return_value = None
+                client.start()
+                self.assertTrue(client.is_running())
+                client.stop()

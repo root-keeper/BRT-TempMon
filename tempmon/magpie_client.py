@@ -136,6 +136,9 @@ class MagpieClient:
             raise MagpieError("Magpie startup cancelled")
         try:
             self._launch_locked(timeout_s)
+        except OSError as exc:
+            self._stop_locked()
+            raise MagpieError(f"Magpie startup failed: {exc}") from exc
         except Exception:
             self._stop_locked()
             raise

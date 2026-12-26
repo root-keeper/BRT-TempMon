@@ -171,12 +171,12 @@ class TelemetryWorker(QtCore.QObject):
     def start_worker(self) -> None:
         self._stopped = False
         try:
-            self._client = MagpieClient(minimal_warmup=True, interrupted=self.thread().isInterruptionRequested)
+            self._client = MagpieClient(minimal_warmup=True, interrupted=QtCore.QThread.currentThread().isInterruptionRequested)
             self._client.start(timeout_s=8.0)
         except Exception as exc:
             log.error("Failed to start Magpie on worker init: %s", exc)
 
-        if self.thread().isInterruptionRequested():
+        if QtCore.QThread.currentThread().isInterruptionRequested():
             return
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(self._interval_ms)
@@ -219,7 +219,7 @@ class TelemetryWorker(QtCore.QObject):
 
     @Slot(object)
     def fetch_disk_smart(self, request: Request) -> None:
-        if self._stopped or self.thread().isInterruptionRequested() or self._client is None:
+        if self._stopped or QtCore.QThread.currentThread().isInterruptionRequested() or self._client is None:
             self.smart_ready.emit(request, None, "unavailable")
             return
         try:
@@ -262,13 +262,13 @@ class TelemetryWorker(QtCore.QObject):
 
     @Slot()
     def _poll_once(self) -> None:
-        if self._stopped or self.thread().isInterruptionRequested():
+        if self._stopped or QtCore.QThread.currentThread().isInterruptionRequested():
             return
 
         now = time.monotonic()
         if self._client is None:
             try:
-                self._client = MagpieClient(minimal_warmup=True, interrupted=self.thread().isInterruptionRequested)
+                self._client = MagpieClient(minimal_warmup=True, interrupted=QtCore.QThread.currentThread().isInterruptionRequested)
                 self._client.start(timeout_s=8.0)
             except Exception as exc:
                 snap = SystemSnapshot(

@@ -17,6 +17,8 @@ def tr(message: str, *args: object) -> str:
 
 
 _RU = {
+    "Cannot start TempMon. Check the private runtime directory and lock file.":
+        "Не удалось запустить TempMon. Проверьте личный каталог сеанса и файл блокировки.",
     "Could not save settings. Previous settings are still active.":
         "Не удалось сохранить настройки. Действуют прежние настройки.",
     "De-identified diagnostic export": "Обезличенный диагностический экспорт",
