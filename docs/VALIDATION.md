@@ -17,7 +17,8 @@
 | **Installed package parity** | `diff -rq /usr/lib/tempmon/tempmon ./tempmon`, `dpkg-deb` payload SHA-256 vs `/usr/lib/tempmon/tempmon-magpie`, `/proc/<pid>/fd` check | **PASS** — Installed `tempmon 2.1.0-1` Python modules match `main` 100%, installed `tempmon-magpie` matches Debian 14 `v2.1.0` `.deb` (`736d5f1a...`), and running processes have no open file descriptors inside `BUILD/` or legacy trees. |
 | **Python syntax check** | `python3 -m py_compile tempmon_linux.py tempmon/**/*.py` | **PASS** — Zero syntax errors. |
 | **Offline unit test suite** | `QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -q` | **PASS** — 89 tests ran in `7.57s`, `OK`. |
-| **Public repository hygiene** | Grep scan for local usernames/home paths, tokens, keys, serials, and large binaries across staged changes | **PASS** — No private paths, credentials, host telemetry dumps, or build artifacts included in committed documentation. |
+| **Public repository hygiene** | Grep scan for local usernames/home paths, tokens, keys, serials, UUIDs, and large binaries across staged changes | **PASS** — No private paths, credentials, UUIDs, host telemetry dumps, or build artifacts included in committed documentation. |
+| **Post-cleanup integrity** | `tar --zstd -tf` + `sha256sum` on `QA_EVIDENCE_2.0.1_2.1.0.tar.zst`; `git fsck --no-dangling`; `git status --ignored -s`; `df -B1`; `findmnt`; active `tempmon` PID check | **PASS** — 395 archived QA files verified (`429.2 KiB`), canonical repo clean (`333/333` objects, zero ignored leftovers), `@tempmon_magpie_target` (`subvolid=946`) untouched, running desktop processes untouched. |
 
 ---
 
@@ -27,5 +28,6 @@ Per consolidation safety constraints, the following were intentionally **not** e
 - No Rust/Magpie recompilation, Cargo builds, or Podman Debian packaging runs.
 - No hardware stress tests, SMART self-tests, or suspend/reboot reproduction of Issue #5.
 - No live diagnostic JSON export test into Cyrillic paths (Issue #4).
-- No modification to installed packages, systemd/Polkit/APT/dpkg/Snapper/Btrfs configurations, or active TempMon processes.
-- No deletion of old worktrees, build caches (`BUILD/`), release folders (`RELEASE/`), or duplicate clones.
+- No modification to installed packages, systemd/Polkit/APT/dpkg/Snapper/Btrfs configurations, `/etc/fstab`, or active TempMon processes.
+- No re-execution of unit tests, builds, or QA after the cleanup pass (only documentation and local filesystem cleanup were performed).
+- `$HOME/Проекты/TempMon` and its mounted empty subvolume `/@tempmon_magpie_target` were intentionally left untouched.

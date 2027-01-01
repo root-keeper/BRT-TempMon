@@ -3,15 +3,16 @@
 **Date:** 2027-01-01
 **Current Shipped Release:** Linux `2.1.0` (`v2.1.0` / `d7c0268`, Debian 13 & 14 `amd64`) · Windows `2.0.0` (experimental)
 **Canonical Repository:** <https://github.com/root-keeper/BRT-TempMon> (branch `main`, SHA-256 Git object format)
-**Development Status:** Paused (consolidation & inventory complete; awaiting separate cleanup authorization or next feature/bugfix assignment).
+**Development Status:** Paused (consolidation, QA archiving, and authorized Category B cleanup complete; PR #6 open for merge; legacy Btrfs subvolume deferred).
 
 ---
 
 ## 1. Current State
 
-- **Codebase & Packaging:** Clean `main` branch matching the published `v2.1.0` release plus README screenshots (PR #3) and consolidation documentation (`docs/CONSOLIDATION_REPORT.md`, `docs/SOURCE_PROVENANCE.md`, `docs/DISK_INVENTORY.md`, `docs/VALIDATION.md`, `docs/HANDOFF.md`, `AGENTS.md`).
+- **Codebase & Packaging:** Clean `main` branch (`5bf2a46`, published `v2.1.0` + PR #3 screenshots) with consolidation documentation in open [PR #6](https://github.com/root-keeper/BRT-TempMon/pull/6) (`docs/consolidation-2027-01-01`).
+- **Workspace Footprint:** Reduced from `16 GiB` to `26 MiB` logical after archiving 395 unique QA/release files into local `QA_EVIDENCE_2.0.1_2.1.0.tar.zst` (429.2 KiB, outside Git) and removing `BUILD/`, `RELEASE/`, `BRT-Portfolio/BRT-TempMon`, 5 `v2.0.0` release duplicates, and ignored temp leftovers inside `BRT-TempMon/`.
 - **Installed Desktop Instance:** `tempmon 2.1.0-1` (`amd64`) is actively installed and running on the desktop from `/usr/lib/tempmon` with user configuration at `$HOME/.config/tempmon/config.json`.
-- **Unit Tests:** 89/89 offline Python/Qt6 tests pass (`QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests`).
+- **Unit Tests:** 89/89 offline Python/Qt6 tests passed during the consolidation audit (`QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests`).
 - **Historical Branches:** `feat/i18n-en-2.0.1`, `dev/2.1.0`, and `docs/linux-210-screenshots` are all merged into `main` and preserved on GitHub.
 
 ---
@@ -49,8 +50,9 @@ Future work must preserve these core design guarantees:
 ## 4. Future Roadmap & Resumption Point
 
 ### Immediate Next Operations (Separate Tasks)
-1. **Authorized disk cleanup:** Review [DISK_INVENTORY.md](DISK_INVENTORY.md) and execute approved removal of `BUILD/` (~15 GiB logical), superseded `RELEASE/` builds (~220 MiB), outdated `BRT-Portfolio/BRT-TempMon` (20 MiB), and `$HOME/Проекты/TempMon` (30 MiB, handling the empty `/@tempmon_magpie_target` subvolume mount safely).
-2. **Bugfix release (`2.1.1` candidate):**
+1. **Merge [PR #6](https://github.com/root-keeper/BRT-TempMon/pull/6):** Review and merge `docs/consolidation-2027-01-01` into `main`.
+2. **Deferred Btrfs subvolume cleanup (during general Btrfs reorganization):** Unmount and remove empty `/@tempmon_magpie_target` (`subvolid=946`), remove its `/etc/fstab` line (line 24), and delete the superseded `$HOME/Проекты/TempMon` directory (`30 MiB`). See [DISK_INVENTORY.md](DISK_INVENTORY.md).
+3. **Bugfix release (`2.1.1` candidate):**
    - Investigate and fix Issue #5 (post-reboot NVMe temp/SMART loss and UDisks2 reconnection / transient-error handling).
    - Investigate and fix Issue #4 (JSON export to Cyrillic and/or symlinked directories).
    - Sync `README.md` patch-list note with `third_party/magpie/VERSION.json`.

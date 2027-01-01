@@ -1,8 +1,8 @@
 # Disk Inventory and Cleanup Plan
 
-**Audit Date:** 2027-01-01
+**Audit & Cleanup Date:** 2027-01-01
 **Filesystem:** Btrfs (`compress=zstd:3`, SSD) on root/home partition
-**Status:** Inventory only — **no files, worktrees, caches, or snapshots were deleted during this consolidation pass.**
+**Status:** Authorized cleanup completed for `BUILD/`, `RELEASE/`, `BRT-Portfolio/BRT-TempMon`, 5 `v2.0.0` duplicates, and ignored canonical-repo leftovers. `$HOME/Проекты/TempMon` (mounted subvolume `/@tempmon_magpie_target`) intentionally retained for separate Btrfs reorganization.
 
 ---
 
@@ -18,7 +18,8 @@
 
 | Path (anonymized) | Logical `du` | Subvolume | Contents & Reason to Keep |
 | --- | --- | --- | --- |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BRT-TempMon` | 28 MiB | `/@home` | Canonical SHA-256 Git repository (contains ~3.5 MiB ignored `share/` + `__pycache__/`). |
+| `$HOME/ai/codex/TempMon English version 2.1.1/BRT-TempMon` | 24 MiB | `/@home` | Canonical SHA-256 Git repository (cleaned of ~3.8 MiB ignored `share/`, `.superpowers/`, `__pycache__/`). |
+| `$HOME/ai/codex/TempMon English version 2.1.1/QA_EVIDENCE_2.0.1_2.1.0.tar.zst` | 429 KiB | `/@home` | Compact local archive of 395 unique QA logs, scripts, diffs, manifests, and release notes extracted from `BUILD/` and `RELEASE/` prior to deletion (`sha256: eee2384c...`, private/outside Git). |
 | `$HOME/ai/codex/TempMon English version 2.1.1/HANDOFF` | 504 KiB | `/@home` | 29 private engineering, security, license, and storage-subsystem reports. |
 | `$HOME/ai/codex/TempMon English version 2.1.1/BENCHMARK_2.1.0` | 1.1 MiB | `/@home` | Benchmark harness, `runs.csv`, JSON probes, hardware comparison logs. |
 | `$HOME/ai/codex/TempMon English version 2.1.1/v3.md` | 20 KiB | `/@home` | Read-only v3 architectural improvement study (`2026-12-30`). |
@@ -28,26 +29,22 @@
 | `$HOME/ai/archive/TempMon_legacy` | 40 KiB | `/@home` | Historical pre-Magpie single-file Fedora PySide6 prototype. |
 | `$HOME/ai/tempmon-20261226-142227Z.json` | 8 KiB | `/@home` | Live 2.1.0 diagnostic JSON export (Issue #4 workaround sample). |
 
-**Category A Subtotal:** ~30 MiB logical.
+**Category A Subtotal:** ~26 MiB logical (workspace reduced from `16 GiB` to `26 MiB` logical).
 
 ---
 
-## 3. Category B — Cleanup Candidates (Awaiting Separate Authorization)
+## 3. Category B — Cleanup Execution Record
 
-| Path (anonymized) | Logical `du` | Btrfs `Total` / `Set shared` | Btrfs `Exclusive` | Notes |
+| Path (anonymized) | Logical `du` | Btrfs `Total` / `Set shared` | Status | Notes |
 | --- | --- | --- | --- | --- |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD/remediation` | 12 GiB | 11.74 GiB / 4.66 GiB | 0 B | 4 large Rust/Podman trees (`release` 3.5G, `13` 3.4G, `accepted` 2.4G, `14` 2.3G), staged sources, extracted `.deb`s, and small QA logs (~400 KiB already summarized in `HANDOFF/`). |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD/d13` | 1.1 GiB | 1.02 GiB / 569.78 MiB | 0 B | Debian 13 Magpie Rust build tree. |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD/d14` | 1.1 GiB | 1.02 GiB / 562.59 MiB | 0 B | Debian 14 Magpie Rust build tree. |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD/final210` | 917 MiB | 843.82 MiB / 379.72 MiB | 0 B | Offline Cargo cache (`439 MiB`) + source/package verification trees. |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD/{check-docs.*,old,source test,w.*,nvtop-*,nv.tar.gz,screens,rc,brt,write210,*.log,*.py}` | ~80 MiB | Included in `BUILD` total | 0 B | Temporary test trees, duplicate `BRT-Build` (`cbf4efd`), v2.0.0 `.deb`s, and test scripts. |
-| `$HOME/ai/codex/TempMon English version 2.1.1/RELEASE` | 220 MiB | 219.95 MiB / 219.94 MiB | 0 B | Intermediate RCs (`2.1.0`, `2.1.0-b13e671`, `2.1.0-ac7bb03`, `2.1.0-7800658`, empty `2.1.0-63dd6eb`) + published `2.0.1` & `2.1.0-3330f07` (mirrored on GitHub Releases). |
-| `$HOME/Проекты/realese/{BRT-TempMon-Windows-x64.exe,tempmon_2.0.0_*}` | 35 MiB | — | — | Exact SHA-256 duplicates of GitHub Release `v2.0.0` (remove only these 5 files; keep folder for other projects). |
-| `$HOME/Проекты/TempMon` | 30 MiB | 29.41 MiB / 29.37 MiB | 0 B | Superseded pre-2.0.0 tree. **Caution:** `third_party/magpie/src/target` is a separate mounted Btrfs subvolume (`/@tempmon_magpie_target`, currently empty); handle mountpoint before removing parent directory. |
-| `$HOME/ai/deepseek/BRT-Portfolio/BRT-TempMon` | 20 MiB | 18.38 MiB / 12.22 MiB | 0 B | Outdated clean clone at `v2.0.0` (`5382a33`), 53 commits behind `main`. |
-| `$HOME/ai/codex/TempMon English version 2.1.1/BRT-TempMon/{share,__pycache__,.superpowers}` | ~3.5 MiB | — | — | Ignored build/runtime leftovers inside canonical repo. |
+| `$HOME/ai/codex/TempMon English version 2.1.1/BUILD` | 15 GiB | 14.67 GiB / 5.94 GiB | **Deleted (2027-01-01)** | Unique QA logs, harnesses, diffs, and manifests archived first into `QA_EVIDENCE_2.0.1_2.1.0.tar.zst`. |
+| `$HOME/ai/codex/TempMon English version 2.1.1/RELEASE` | 220 MiB | 219.95 MiB / 219.94 MiB | **Deleted (2027-01-01)** | Published `2.0.1` & `2.1.0-3330f07` assets remain on GitHub Releases; non-binary notes/checksums archived locally. |
+| `$HOME/Проекты/realese/{BRT-TempMon-Windows-x64.exe,tempmon_2.0.0_*}` | 35 MiB | — | **Deleted (5 files, 2027-01-01)** | Exact SHA-256 duplicates of GitHub Release `v2.0.0`. Parent folder and `SHA256SUMS.txt` preserved. |
+| `$HOME/ai/deepseek/BRT-Portfolio/BRT-TempMon` | 20 MiB | 18.38 MiB / 12.22 MiB | **Deleted (2027-01-01)** | Outdated clean clone at `v2.0.0` (`5382a33`), 53 commits behind `main`. |
+| `$HOME/ai/codex/TempMon English version 2.1.1/BRT-TempMon/{share,.superpowers,**/__pycache__}` | 3.8 MiB | — | **Deleted (2027-01-01)** | Reproducible ignored build/runtime leftovers inside canonical repo. |
+| `$HOME/Проекты/TempMon` | 30 MiB | 29.41 MiB / 29.37 MiB | **Retained (Deferred)** | Superseded pre-2.0.0 tree held intentionally because `third_party/magpie/src/target` is a mounted empty Btrfs subvolume (`/@tempmon_magpie_target`, `subvolid=946`). |
 
-**Category B Logical Subtotal:** ~15.4 GiB (`BUILD` 15.1 GiB + `RELEASE` 220 MiB + legacy/duplicates ~88 MiB).
+**Deleted Logical Total:** ~15.3 GiB. **Deferred Category B Total:** 30 MiB.
 
 ---
 
@@ -64,11 +61,19 @@
 
 ---
 
-## 5. Btrfs Physical Space Caveats
+## 5. Btrfs Physical Space Result & Deferred Subvolume Record
 
-Logical `du` (~15.4 GiB) **does not** equal guaranteed `df` recovery on this Btrfs volume:
-
-1. **Intra-tree Reflinks / Deduplication (`btrfs filesystem du`):** Within `BUILD/` alone, `Total` is `14.67 GiB` while `Set shared` is `5.94 GiB`, meaning over half the logical size is already shared via CoW reflinks among the remediation/build trees.
-2. **Snapper Snapshots (`Exclusive = 0.00B`):** Every measured TempMon directory on `/@home` currently reports `0.00B` exclusive extents because existing snapshots under `/home/.snapshots` (`/@home_snapshots`) reference those extents. Deleting Category B files will reclaim **~0 B immediately in `df`** until those snapshots age out under normal Snapper retention.
-3. **Zstd Compression (`compress=zstd:3`):** Rust build artifacts, text logs, and staged sources compress heavily on disk. Once Snapper snapshots referencing these extents expire, realistic physical space reclaimed on `/dev/nvme0n1p2` is estimated at **~2.0–4.5 GiB** (strictly bounded above by ~6.2 GiB uncompressed unique extents across `BUILD` + `RELEASE` + legacy copies).
-4. **Mounted Empty Subvolume:** `$HOME/Проекты/TempMon/third_party/magpie/src/target` is mounted as `/@tempmon_magpie_target` (0 bytes used). Do not run `rm -rf` across a mountpoint without coordinating fstab/subvolume handling separately.
+1. **Observed `df` Delta (2027-01-01):**
+   - Immediately before deletion: `/home` (`btrfs`, 462 GiB) reported `186 GiB` used (`199,200,030,720 B`), `275 GiB` available (`294,618,218,496 B`).
+   - Immediately after deletion: `/home` reported `187 GiB` used (`199,774,228,480 B`), `274 GiB` available (`294,109,917,184 B`).
+   - **Immediate `df` reclamation was ~0 B**, exactly as predicted by `btrfs filesystem du` (`Exclusive = 0.00B`), because Snapper snapshots under `/home/.snapshots` (`/@home_snapshots`) currently hold references to the deleted extents.
+2. **Expected Physical Reclamation After Snapshot Aging:**
+   - Within `BUILD/`, intra-set CoW reflinks had already deduplicated `14.67 GiB` logical down to `5.94 GiB` unique uncompressed extents (`Set shared`).
+   - With `compress=zstd:3`, actual physical reclamation after referencing Snapper snapshots age out is estimated at **~2.0–4.5 GiB** (bounded above by ~6.2 GiB).
+3. **Deferred Mounted Subvolume (`@tempmon_magpie_target` — Untouched):**
+   - **Mountpoint:** `$HOME/Проекты/TempMon/third_party/magpie/src/target`
+   - **Subvolume:** `/@tempmon_magpie_target` (`subvolid=946`)
+   - **Mount options:** `rw,relatime,compress=zstd:3,ssd,discard=async,space_cache=v2`
+   - **`/etc/fstab` template (line 24):** `UUID=<btrfs-root-uuid> $HOME/Проекты/TempMon/third_party/magpie/src/target btrfs subvol=@tempmon_magpie_target,defaults,compress=zstd:3,ssd,discard=async,space_cache=v2 0 0`
+   - **Size:** `0 B` (empty directory).
+   - **Purpose:** Dedicated Btrfs subvolume originally created to keep the pre-2.0.0 prototype's Rust `target/` out of `/@home` snapshots. Left mounted and unmodified for future unified Btrfs reorganization.
